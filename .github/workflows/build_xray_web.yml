@@ -1,0 +1,333 @@
+name: Build and Release Wimotek Hub (Binary & Docker)
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+      - 'hub-v*'
+    # 注意：on.push.paths 不支持引用变量，换目录时请与 env.WORKING_DIR 同步修改
+    paths:
+      - 'xray_web/**'
+      - '.github/workflows/build_xray_web.yml'
+  workflow_dispatch:
+    inputs:
+      hub_version:
+        description: 'Hub 版本号 (默认 auto 按 git tag 自动递增，也可手动指定如 v1.2.0)'
+        required: false
+        default: 'auto'
+      bump_type:
+        description: '自动递增级别 (仅 hub_version=auto 时生效，提交含 [minor]/feat: 或 [major]/BREAKING CHANGE 也会自动升级)'
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+      create_release:
+        description: '是否编译二进制并发布到 GitHub Release'
+        type: boolean
+        required: false
+        default: true
+
+permissions:
+  contents: write
+  packages: write
+
+env:
+  # 统一复用路径配置
+  WORKING_DIR: ./xray_web
+  BIN_NAME: wimotek-hub
+  IMAGE_NAME: xray
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.prep.outputs.version }}
+      clean_version: ${{ steps.prep.outputs.clean_version }}
+      release_tag: ${{ steps.prep.outputs.release_tag }}
+      short_sha: ${{ steps.prep.outputs.short_sha }}
+      build_time: ${{ steps.prep.outputs.build_time }}
+      should_release: ${{ steps.prep.outputs.should_release }}
+      has_dockerhub: ${{ steps.prep.outputs.has_dockerhub }}
+      dh_user: ${{ steps.prep.outputs.dh_user }}
+      owner_lc: ${{ steps.prep.outputs.owner_lc }}
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute Hub Version & Environment
+        id: prep
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          INPUT_VER: ${{ inputs.hub_version }}
+          INPUT_BUMP: ${{ inputs.bump_type }}
+          INPUT_RELEASE: ${{ inputs.create_release }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+
+          # 1. Docker Hub 凭据探测
+          if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
+            echo "has_dockerhub=true" >> "$GITHUB_OUTPUT"
+            echo "dh_user=$(echo "${DH_USER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub credentials configured."
+          else
+            echo "has_dockerhub=false" >> "$GITHUB_OUTPUT"
+            echo "dh_user=" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub credentials missing, skipping Docker Hub push."
+          fi
+
+          OWNER_LC=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "owner_lc=${OWNER_LC}" >> "$GITHUB_OUTPUT"
+
+          # 2. 自动计算 Hub 语义化版本号
+          git fetch --tags --force >/dev/null 2>&1 || true
+
+          SHORT_SHA=$(git rev-parse --short=7 HEAD)
+          BUILD_TIME=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+
+          RELEASE_TAG=""
+          TAG_NAME=""
+
+          if [[ "${REF_NAME}" == refs/tags/hub-v* ]]; then
+            RELEASE_TAG="${REF_NAME#refs/tags/}"
+            TAG_NAME="${RELEASE_TAG#hub-}"
+          elif [[ "${REF_NAME}" == refs/tags/v* ]]; then
+            RELEASE_TAG="${REF_NAME#refs/tags/}"
+            TAG_NAME="${RELEASE_TAG}"
+          elif [ -n "${INPUT_VER}" ] && [ "${INPUT_VER}" != "auto" ]; then
+            case "${INPUT_VER}" in
+              v*) TAG_NAME="${INPUT_VER}" ;;
+              *)  TAG_NAME="v${INPUT_VER}" ;;
+            esac
+            RELEASE_TAG="${TAG_NAME}"
+          else
+            # 若当前 HEAD 已有正式 semver 标签，直接复用，避免重跑时重复跳号
+            EXACT_TAG=$(git tag --points-at HEAD | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || true)
+            if [ -n "${EXACT_TAG}" ]; then
+              TAG_NAME="${EXACT_TAG}"
+            else
+              LATEST_TAG=$(git tag --list 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n1 || true)
+              if [ -z "${LATEST_TAG}" ]; then
+                TAG_NAME="v1.0.0"
+              else
+                BASE="${LATEST_TAG#v}"
+                IFS='.' read -r MAJOR MINOR PATCH <<< "${BASE}"
+                BUMP="${INPUT_BUMP:-patch}"
+                LAST_MSG=$(git log -1 --pretty=%B || true)
+                if [ "${BUMP}" = "major" ] || echo "${LAST_MSG}" | grep -qE '\[major\]|BREAKING CHANGE'; then
+                  MAJOR=$((MAJOR + 1))
+                  MINOR=0
+                  PATCH=0
+                elif [ "${BUMP}" = "minor" ] || echo "${LAST_MSG}" | grep -qE '\[minor\]|^feat(\([^)]*\))?(!)?:'; then
+                  MINOR=$((MINOR + 1))
+                  PATCH=0
+                else
+                  PATCH=$((PATCH + 1))
+                fi
+                TAG_NAME="v${MAJOR}.${MINOR}.${PATCH}"
+              fi
+            fi
+            RELEASE_TAG="${TAG_NAME}"
+          fi
+
+          CLEAN_VER="${TAG_NAME#v}"
+
+          SHOULD_RELEASE="true"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_RELEASE}" = "false" ]; then
+            SHOULD_RELEASE="false"
+          fi
+
+          echo "==> Hub Version: ${TAG_NAME} (release_tag=${RELEASE_TAG}, commit=${SHORT_SHA}, should_release=${SHOULD_RELEASE})"
+
+          {
+            echo "version=${TAG_NAME}"
+            echo "clean_version=${CLEAN_VER}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "short_sha=${SHORT_SHA}"
+            echo "build_time=${BUILD_TIME}"
+            echo "should_release=${SHOULD_RELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+  build-release:
+    needs: prepare
+    if: needs.prepare.outputs.should_release == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: ${{ env.WORKING_DIR }}/web/package-lock.json
+
+      - name: Build & Precompress Vue 3 Frontend
+        working-directory: ${{ env.WORKING_DIR }}/web
+        run: |
+          set -euo pipefail
+          export NODE_OPTIONS="--max-old-space-size=2048"
+          npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+          npm run build
+          node -e 'const fs=require("fs"),path=require("path"),zlib=require("zlib");let cnt=0,rawSum=0,gzSum=0;(function walk(d){for(const e of fs.readdirSync(d,{withFileTypes:true})){const p=path.join(d,e.name);if(e.isDirectory())walk(p);else if(/\.(js|mjs|css|html|svg|json)$/i.test(e.name)){const b=fs.readFileSync(p);if(b.length>=512){const g=zlib.gzipSync(b,{level:9});if(g.length<b.length){fs.writeFileSync(p+".gz",g);cnt++;rawSum+=b.length;gzSum+=g.length;}}}}})("./dist");console.log(`==> Precompressed ${cnt} files (.gz): ${(rawSum/1024).toFixed(1)} KB -> ${(gzSum/1024).toFixed(1)} KB`);'
+          rm -rf ../internal/webui/dist
+          mkdir -p ../internal/webui/dist
+          cp -r dist/. ../internal/webui/dist/
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ env.WORKING_DIR }}/go.mod
+          cache: false
+
+      - name: Cross-Compile Go Hub Binaries & Package Release Assets
+        working-directory: ${{ env.WORKING_DIR }}
+        env:
+          APP_VERSION: ${{ needs.prepare.outputs.version }}
+          GIT_COMMIT: ${{ needs.prepare.outputs.short_sha }}
+          BUILD_TIME: ${{ needs.prepare.outputs.build_time }}
+          OUT_DIR: ${{ github.workspace }}/dist-release
+        run: |
+          set -euo pipefail
+          rm -rf "${OUT_DIR}"
+          mkdir -p "${OUT_DIR}"
+
+          go mod tidy
+
+          LDFLAGS="-s -w -buildid= -X wimotek/hub-go/internal/version.Version=${APP_VERSION} -X wimotek/hub-go/internal/version.Commit=${GIT_COMMIT} -X wimotek/hub-go/internal/version.BuildTime=${BUILD_TIME}"
+
+          # 准备随 Release 发布的安装/卸载脚本（自动写入当前仓库名）
+          cp scripts/install.sh "${OUT_DIR}/install.sh"
+          cp scripts/uninstall.sh "${OUT_DIR}/uninstall.sh"
+          sed -i "s|^DEFAULT_REPO=.*|DEFAULT_REPO=\"\${HUB_REPO:-${GITHUB_REPOSITORY}}\"|" "${OUT_DIR}/install.sh"
+          chmod 755 "${OUT_DIR}/install.sh" "${OUT_DIR}/uninstall.sh"
+
+          for ARCH in amd64 arm64; do
+            echo "==> Building ${BIN_NAME} ${APP_VERSION} for linux/${ARCH}..."
+            STAGE_DIR="/tmp/pkg-${BIN_NAME}-${ARCH}"
+            rm -rf "${STAGE_DIR}"
+            mkdir -p "${STAGE_DIR}"
+
+            CGO_ENABLED=0 GOOS=linux GOARCH="${ARCH}" \
+              go build -trimpath -ldflags="${LDFLAGS}" -o "${STAGE_DIR}/${BIN_NAME}" ./cmd/hub
+            chmod 755 "${STAGE_DIR}/${BIN_NAME}"
+
+            # 同步验证版本信息输出（本机架构）
+            if [ "${ARCH}" = "amd64" ]; then
+              "${STAGE_DIR}/${BIN_NAME}" --version
+            fi
+
+            cp "${OUT_DIR}/uninstall.sh" "${STAGE_DIR}/uninstall.sh"
+            tar -C "${STAGE_DIR}" -czf "${OUT_DIR}/${BIN_NAME}-linux-${ARCH}.tar.gz" "${BIN_NAME}" "uninstall.sh"
+            rm -rf "${STAGE_DIR}"
+          done
+
+          (
+            cd "${OUT_DIR}"
+            sha256sum "${BIN_NAME}-linux-amd64.tar.gz" "${BIN_NAME}-linux-arm64.tar.gz" install.sh uninstall.sh > checksums.txt
+            echo "==> Generated checksums.txt:"
+            cat checksums.txt
+          )
+
+          ls -lh "${OUT_DIR}"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.prepare.outputs.release_tag }}
+          name: Wimotek Hub ${{ needs.prepare.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          generate_release_notes: true
+          make_latest: true
+          token: ${{ secrets.GITHUB_TOKEN }}
+          files: |
+            ${{ github.workspace }}/dist-release/*
+
+  build-image:
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to Docker Hub
+        if: needs.prepare.outputs.has_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute Image Tags
+        id: tags
+        env:
+          OWNER: ${{ needs.prepare.outputs.owner_lc }}
+          VER: ${{ needs.prepare.outputs.clean_version }}
+          HAS_DH: ${{ needs.prepare.outputs.has_dockerhub }}
+          DH_USER: ${{ needs.prepare.outputs.dh_user }}
+        run: |
+          set -euo pipefail
+          TAG_LIST="ghcr.io/${OWNER}/${IMAGE_NAME}:web,ghcr.io/${OWNER}/${IMAGE_NAME}:web-latest"
+          if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
+            TAG_LIST="${TAG_LIST},ghcr.io/${OWNER}/${IMAGE_NAME}:web-${VER}"
+          fi
+
+          if [ "${HAS_DH}" = "true" ]; then
+            TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:web,${DH_USER}/${IMAGE_NAME}:web-latest"
+            if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
+              TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:web-${VER}"
+            fi
+          fi
+
+          echo "Computed Tags: ${TAG_LIST}"
+          echo "tags=${TAG_LIST}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and Push Multi-Arch Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.WORKING_DIR }}
+          file: ${{ env.WORKING_DIR }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            APP_VERSION=${{ needs.prepare.outputs.version }}
+            GIT_COMMIT=${{ needs.prepare.outputs.short_sha }}
+            BUILD_TIME=${{ needs.prepare.outputs.build_time }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Update Docker Hub Description
+        if: needs.prepare.outputs.has_dockerhub == 'true'
+        uses: peter-evans/dockerhub-description@v4
+        continue-on-error: true
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ needs.prepare.outputs.dh_user }}/${{ env.IMAGE_NAME }}
+          readme-filepath: ${{ env.WORKING_DIR }}/README.md
+          short-description: "Wimotek Hub: Single Go Binary + Embedded Vue 3 Control Plane for Xray & Sing-box"

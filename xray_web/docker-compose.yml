@@ -1,0 +1,57 @@
+services:
+  xray-web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: xray-web:latest
+    container_name: xray-web-master
+    restart: unless-stopped
+    # 方式 A：host 网络模式（开箱即用支持 IPv4+IPv6 双栈，默认监听 8443）
+    network_mode: "host"
+    # 方式 B：若改用端口映射（如对外 3000 -> 容器 8443），请注释上方 network_mode 并启用 ports：
+    # ports:
+    #   - "3000:8443"
+    environment:
+      - TZ=Asia/Shanghai
+      - APP_MODE=all
+      - WEB_PORT=8443
+      # - PUBLIC_PORT=3000        # 可选：若经过端口映射/转发未透传 Host 端口，可显式声明对外端口
+      # - PUBLIC_URL=https://panel.example.com:3000
+      # ==================== 单参数开启前后端分离 + TLS 交由 Nginx ====================
+      # 开启后后端仅监听纯 HTTP API（不托管静态资源、不加载证书），静态资产手动拷给 Nginx，HTTPS 证书由 Nginx 负责：
+      # - SEPARATE_FRONTEND=true
+      # ==================== 高并发性能调优（默认 WEB_WORKERS=1 适配 1G 内存低配机；高配可配合 MySQL + Redis 调大） ====================
+      # - WEB_WORKERS=4
+      # - WEB_BLOCKING_THREADS=32
+      # - WEB_BACKLOG=2048
+      # - DB_POOL_SIZE=20
+      # - DB_MAX_OVERFLOW=30
+      # ==================== 数据库引擎（SQLAlchemy 2.0 双库支持） ====================
+      # 默认不配置时使用 SQLite (WAL) /data/xray_web.db；也可在首次运行 Web 安装向导中可视化切换 MySQL
+      # - DB_TYPE=mysql
+      # - MYSQL_HOST=127.0.0.1
+      # - MYSQL_PORT=3306
+      # - MYSQL_USER=xray_web
+      # - MYSQL_PASSWORD=your_strong_password
+      # - MYSQL_DATABASE=xray_web
+      # 或者直接使用完整 SQLAlchemy URL：
+      # - DATABASE_URL=mysql+pymysql://xray_web:your_strong_password@127.0.0.1:3306/xray_web?charset=utf8mb4
+      # ==================== 可选 Redis 加速（未配置或故障自动回退 SQL Cache） ====================
+      # 生产环境共用 Redis 时，通过 REDIS_KEY_PREFIX 统一键命名空间前缀隔离（自动补齐末尾冒号 :）
+      # - REDIS_HOST=127.0.0.1
+      # - REDIS_PORT=6379
+      # - REDIS_PASSWORD=your_redis_password
+      # - REDIS_DB=0
+      # - REDIS_KEY_PREFIX=prod:xray_hub:
+      # 或使用完整连接 URL（支持 rediss:// TLS 与 ACL 用户名；后端自动转义密码中的 @ / # 等特殊字符）：
+      # - REDIS_URL=redis://:your_redis_password@127.0.0.1:6379/0
+      # ==================== 安全防刷与可信代理校验 ====================
+      # - RATE_LIMIT_ENABLE=true
+      # - TRUST_PROXY=auto              # auto(仅回环/内网可信代理) | always | never
+      # - RATE_LIMIT_WHITELIST=         # 逗号分隔白名单 IP（如运维监控节点 IP）
+    volumes:
+      - ./data:/data
+      - ./data/backups:/data/backups
+      # 支持直接只读挂载宝塔证书目录（Root-Init-Drop 自动读取 0600 私钥并安全降权运行，无需修改宿主机权限）
+      # - /www/server/panel/vhost/cert/你的域名:/certs:ro
+      - ./certs:/certs:ro

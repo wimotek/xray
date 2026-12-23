@@ -1,0 +1,152 @@
+name: Build and Push Xray Core Image
+
+on:
+  push:
+    # 注意：on.push.paths 不支持引用变量，换目录时请与 env.WORKING_DIR 同步修改
+    paths:
+      - 'xray_core/**'
+      - '.github/workflows/build_xray_core.yml'
+    branches:
+      - main
+  schedule:
+    - cron: '0 0 * * 0'
+  workflow_dispatch:
+    inputs:
+      xray_version:
+        description: 'Xray 核心版本 (默认 auto 自动获取最新版)'
+        required: false
+        default: 'auto'
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  # 统一复用路径与镜像名配置
+  WORKING_DIR: ./xray_core
+  IMAGE_NAME: xray
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Prepare Environment & Version
+        id: prep
+        env:
+          DH_USER: ${{ secrets.DOCKERHUB_USERNAME }}
+          DH_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          REPO_OWNER: ${{ github.repository_owner }}
+          GH_TOKEN: ${{ github.token }}
+          INPUT_VER: ${{ github.event.inputs.xray_version }}
+        run: |
+          set -euo pipefail
+
+          if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
+            echo "has_dockerhub=true" >> "$GITHUB_OUTPUT"
+            echo "dh_user=$(echo "${DH_USER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub credentials configured."
+          else
+            echo "has_dockerhub=false" >> "$GITHUB_OUTPUT"
+            echo "dh_user=" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub credentials missing, skipping Docker Hub push."
+          fi
+
+          OWNER_LC=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
+          echo "owner_lc=${OWNER_LC}" >> "$GITHUB_OUTPUT"
+
+          RAW_VER=$(curl -sSL -H "Authorization: Bearer ${GH_TOKEN}" https://api.github.com/repos/XTLS/Xray-core/releases/latest | jq -r .tag_name)
+          if [ -z "${RAW_VER}" ] || [ "${RAW_VER}" = "null" ]; then
+            RAW_VER=$(curl -sSI https://github.com/XTLS/Xray-core/releases/latest | grep -i "^location:" | sed -n 's/.*tag\/\([^\r\n]*\).*/\1/p' | tr -d '\r\n')
+          fi
+
+          if [ -n "${INPUT_VER}" ] && [ "${INPUT_VER}" != "auto" ]; then
+            RAW_VER="${INPUT_VER}"
+          fi
+
+          if [ -z "${RAW_VER}" ] || [ "${RAW_VER}" = "null" ]; then
+            echo "ERROR: Failed to resolve Xray-core release version." >&2
+            exit 1
+          fi
+
+          case "${RAW_VER}" in
+            v*) TAG_NAME="${RAW_VER}"; CLEAN_VER="${RAW_VER#v}" ;;
+            *)  TAG_NAME="v${RAW_VER}"; CLEAN_VER="${RAW_VER}" ;;
+          esac
+
+          echo "Target Xray Version: ${TAG_NAME}"
+          echo "download_tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${CLEAN_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to Docker Hub
+        if: steps.prep.outputs.has_dockerhub == 'true'
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Compute Image Tags
+        id: tags
+        env:
+          OWNER: ${{ steps.prep.outputs.owner_lc }}
+          VER: ${{ steps.prep.outputs.version }}
+          HAS_DH: ${{ steps.prep.outputs.has_dockerhub }}
+          DH_USER: ${{ steps.prep.outputs.dh_user }}
+        run: |
+          set -euo pipefail
+
+          # GHCR 纯内核标签 (增加 :core 和 :core-${VER})
+          TAG_LIST="ghcr.io/${OWNER}/${IMAGE_NAME}:latest,ghcr.io/${OWNER}/${IMAGE_NAME}:core"
+          if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
+            TAG_LIST="${TAG_LIST},ghcr.io/${OWNER}/${IMAGE_NAME}:${VER},ghcr.io/${OWNER}/${IMAGE_NAME}:core-${VER}"
+          fi
+
+          # Docker Hub 纯内核标签 (增加 :core 和 :core-${VER})
+          if [ "${HAS_DH}" = "true" ]; then
+            TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:latest,${DH_USER}/${IMAGE_NAME}:core"
+            if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
+              TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:${VER},${DH_USER}/${IMAGE_NAME}:core-${VER}"
+            fi
+          fi
+
+          echo "Computed Tags: ${TAG_LIST}"
+          echo "tags=${TAG_LIST}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and Push Multi-Arch Image
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ env.WORKING_DIR }}
+          file: ${{ env.WORKING_DIR }}/Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.tags.outputs.tags }}
+          build-args: |
+            XRAY_VERSION=${{ steps.prep.outputs.download_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Update Docker Hub Description
+        if: steps.prep.outputs.has_dockerhub == 'true'
+        uses: peter-evans/dockerhub-description@v4
+        continue-on-error: true
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ steps.prep.outputs.dh_user }}/${{ env.IMAGE_NAME }}
+          readme-filepath: ${{ env.WORKING_DIR }}/README.md
+          short-description: "Xray REALITY Suite: Go Single-Binary Edge Agent, Non-Root & Hub Ready"

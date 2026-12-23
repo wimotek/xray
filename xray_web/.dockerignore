@@ -1,0 +1,28 @@
+# 忽略 Git 仓库元数据
+.git
+.gitignore
+
+# 忽略持久化数据（不能把宿主机当前的数据固化进基础镜像中）
+data/
+data/*
+
+# 忽略本地可能已经安装的前端依赖和构建产物（构建由容器内 node 处理）
+node_modules
+web/node_modules
+web/dist
+dist
+
+# 忽略临时构建产物与本地数据库文件
+*.db
+*.sqlite3
+*.log
+wimotek-hub
+
+
+# 忽略文档、说明与杂项
+README.md
+*.md
+.dockerignore
+.idea
+.vscode
+.DS_Store
