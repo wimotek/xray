@@ -10,7 +10,7 @@ WORKDIR /build
 ENV NODE_OPTIONS="--max-old-space-size=2048"
 
 COPY web/package.json web/package-lock.json* ./
-RUN npm install --no-audit --no-fund
+RUN if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
 
 COPY web/index.html web/vite.config.js ./
 COPY web/src/ ./src/
@@ -34,8 +34,8 @@ COPY internal/ ./internal/
 RUN rm -rf internal/webui/dist && mkdir -p internal/webui/dist
 COPY --from=frontend-builder /build/dist/ ./internal/webui/dist/
 
-RUN go mod tidy && \
-    CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
+RUN go mod tidy && go mod download
+RUN CGO_ENABLED=0 GOOS="${TARGETOS:-linux}" GOARCH="${TARGETARCH:-$(go env GOARCH)}" \
     go build -trimpath -ldflags="-s -w -buildid= -X wimotek/hub-go/internal/version.Version=${APP_VERSION} -X wimotek/hub-go/internal/version.Commit=${GIT_COMMIT} -X wimotek/hub-go/internal/version.BuildTime=${BUILD_TIME}" -o /out/wimotek-hub ./cmd/hub
 
 # Stage 3: Minimal non-root runtime image (~20MB, zero Python)
