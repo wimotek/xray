@@ -438,6 +438,18 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	if hy2Enabled == 1 {
+		if hy2Port <= 0 {
+			hy2Port = port
+			if hy2Port <= 0 {
+				hy2Port = 443
+			}
+		}
+		if strings.TrimSpace(hy2SNI) == "" {
+			hy2SNI = "www.bing.com"
+		}
+	}
+
 	_, _ = d.Exec(`UPDATE nodes SET name=?, ip=?, port=?, dest=?, sni=?, server_names=?, sid=?, node_key=?,
 		block_cn=?, cn_block_apps=?, cn_block_domains=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, last_probe=''
 		WHERE node_id = ?`,

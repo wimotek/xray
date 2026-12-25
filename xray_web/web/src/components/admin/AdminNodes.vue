@@ -844,7 +844,7 @@
 
         <!-- Hysteria2 UDP 双协议配置区 (Xray / Sing-box 通用) -->
         <div class="hy2-config-box">
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: configForm.hy2_enabled ? '8px' : '0' }">
             <span style="font-size: 12px; font-weight: 700; color: #c084fc;">🌀 {{ configForm.core_type === 'singbox' ? 'Sing-box' : 'Xray' }} Hysteria2 UDP 策略</span>
             <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
               <input type="checkbox" v-model="configForm.hy2_enabled" />

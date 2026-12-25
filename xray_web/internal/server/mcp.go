@@ -249,18 +249,23 @@ func mcpTools() []mcpToolDef {
 		{
 			name:        "update_node_config",
 			scope:       "write",
-			summary:     "修改节点名称、SNI、Hy2 或阻断回国策略",
-			description: "更新节点配置并刷新节点缓存。",
+			summary:     "修改节点名称、SNI、Hy2 或回国管控策略",
+			description: "更新节点配置并刷新节点缓存。block_cn 默认为 false（允许回国），可全局禁回国或通过 cn_block_apps/cn_block_domains 精细禁用。",
 			inputSchema: map[string]any{
 				"type":     "object",
 				"required": []string{"node_id"},
 				"properties": map[string]any{
-					"node_id":     map[string]any{"type": "string"},
-					"name":        map[string]any{"type": "string"},
-					"hy2_enabled": map[string]any{"type": "boolean"},
-					"hy2_mport":   map[string]any{"type": "string"},
-					"block_cn":    map[string]any{"type": "boolean"},
-					"status":      map[string]any{"type": "integer"},
+					"node_id":          map[string]any{"type": "string"},
+					"name":             map[string]any{"type": "string"},
+					"hy2_enabled":      map[string]any{"type": "boolean"},
+					"hy2_port":         map[string]any{"type": "integer"},
+					"hy2_sni":          map[string]any{"type": "string"},
+					"hy2_insecure":     map[string]any{"type": "boolean"},
+					"hy2_mport":        map[string]any{"type": "string"},
+					"block_cn":         map[string]any{"type": "boolean"},
+					"cn_block_apps":    map[string]any{"type": "string"},
+					"cn_block_domains": map[string]any{"type": "string"},
+					"status":           map[string]any{"type": "integer"},
 				},
 			},
 			handler: func(args map[string]any) (any, error) {
@@ -282,6 +287,29 @@ func mcpTools() []mcpToolDef {
 						hy2En = 0
 					}
 				}
+				hy2Port := n.Hy2Port
+				if rawP := strField(args, "hy2_port"); rawP != "" {
+					pVal := intField(args, "hy2_port", hy2Port)
+					if pVal >= 0 && pVal <= 65535 {
+						hy2Port = pVal
+					}
+				}
+				hy2SNI := n.Hy2SNI
+				if _, ok := args["hy2_sni"]; ok {
+					sni := strField(args, "hy2_sni")
+					if len(sni) > 255 {
+						sni = sni[:255]
+					}
+					hy2SNI = sni
+				}
+				hy2Insecure := n.Hy2Insecure
+				if _, ok := args["hy2_insecure"]; ok {
+					if boolField(args, "hy2_insecure", true) {
+						hy2Insecure = 1
+					} else {
+						hy2Insecure = 0
+					}
+				}
 				hy2Mport := n.Hy2Mport
 				if _, ok := args["hy2_mport"]; ok {
 					raw := strField(args, "hy2_mport")
@@ -295,22 +323,54 @@ func mcpTools() []mcpToolDef {
 						hy2Mport = norm
 					}
 				}
+				if hy2En == 1 {
+					if hy2Port <= 0 {
+						hy2Port = n.Port
+						if hy2Port <= 0 {
+							hy2Port = 443
+						}
+					}
+					if strings.TrimSpace(hy2SNI) == "" {
+						hy2SNI = "www.bing.com"
+					}
+				}
 				blockCN := n.BlockCN
 				if _, ok := args["block_cn"]; ok {
-					if boolField(args, "block_cn", true) {
+					if boolField(args, "block_cn", false) {
 						blockCN = 1
 					} else {
 						blockCN = 0
 					}
 				}
+				cnBlockApps := n.CNBlockApps
+				if _, ok := args["cn_block_apps"]; ok {
+					cnBlockApps = common.NormalizeCNBlockApps(strField(args, "cn_block_apps"))
+				}
+				cnBlockDomains := n.CNBlockDomains
+				if _, ok := args["cn_block_domains"]; ok {
+					cnBlockDomains = common.NormalizeCNBlockDomains(strField(args, "cn_block_domains"))
+				}
 				status := intField(args, "status", n.Status)
-				_, err = d.Exec("UPDATE nodes SET name=?, hy2_enabled=?, hy2_mport=?, block_cn=?, status=? WHERE node_id=?",
-					name, hy2En, hy2Mport, blockCN, status, nid)
+				_, err = d.Exec("UPDATE nodes SET name=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, block_cn=?, cn_block_apps=?, cn_block_domains=?, status=? WHERE node_id=?",
+					name, hy2En, hy2Port, hy2SNI, hy2Insecure, hy2Mport, blockCN, cnBlockApps, cnBlockDomains, status, nid)
 				if err != nil {
 					return nil, err
 				}
 				db.Get().InvalidateNodesCache()
-				return map[string]any{"ok": true, "node_id": nid, "name": name, "hy2_enabled": hy2En, "hy2_mport": hy2Mport, "block_cn": blockCN, "status": status}, nil
+				return map[string]any{
+					"ok":               true,
+					"node_id":          nid,
+					"name":             name,
+					"hy2_enabled":      hy2En,
+					"hy2_port":         hy2Port,
+					"hy2_sni":          hy2SNI,
+					"hy2_insecure":     hy2Insecure,
+					"hy2_mport":        hy2Mport,
+					"block_cn":         blockCN,
+					"cn_block_apps":    cnBlockApps,
+					"cn_block_domains": cnBlockDomains,
+					"status":           status,
+				}, nil
 			},
 		},
 		{

@@ -346,13 +346,14 @@ func restoreJSONSnapshot(src string) (bool, string) {
 		}
 	}
 	for _, n := range payload.Tables.Nodes {
-		_, err := tx.Exec(`INSERT INTO nodes (node_id,node_key,pending_key,name,ip,port,dest,sni,server_names,pbk,sid,status,last_heartbeat,allow_all,allowed_groups,allowed_users,is_approved,node_public_key,key_lock_status,last_challenge_nonce,last_nonce_created_at,net_mode,tunnel_uuid,tunnel_status,last_heartbeat_ts,agent_health,last_probe,core_type,hy2_enabled,hy2_port,hy2_sni,hy2_insecure,hy2_cert_sha256,hy2_mport,block_cn)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		_, err := tx.Exec(`INSERT INTO nodes (node_id,node_key,pending_key,name,ip,port,dest,sni,server_names,pbk,sid,status,last_heartbeat,allow_all,allowed_groups,allowed_users,is_approved,node_public_key,key_lock_status,last_challenge_nonce,last_nonce_created_at,net_mode,tunnel_uuid,tunnel_status,last_heartbeat_ts,agent_health,last_probe,core_type,hy2_enabled,hy2_port,hy2_sni,hy2_insecure,hy2_cert_sha256,hy2_mport,block_cn,cn_block_apps,cn_block_domains)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			n.NodeID, n.NodeKey, n.PendingKey, n.Name, n.IP, n.Port, n.Dest, n.SNI, n.ServerNames, n.PBK, n.SID,
 			n.Status, n.LastHeartbeat, n.AllowAll, n.AllowedGroups, n.AllowedUsers, n.IsApproved,
 			n.NodePublicKey, n.KeyLockStatus, n.LastChallengeNonce, n.LastNonceCreatedAt, n.NetMode,
 			n.TunnelUUID, n.TunnelStatus, n.LastHeartbeatTS, n.AgentHealth, n.LastProbe,
 			n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport, n.BlockCN,
+			n.CNBlockApps, n.CNBlockDomains,
 		)
 		if err != nil {
 			return rollback(err)
