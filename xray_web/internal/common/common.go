@@ -54,12 +54,16 @@ var SafeRealityTargets = []RealityPreset{
 }
 
 var (
-	sniDomainRe  = regexp.MustCompile(`^(?=.{3,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
+	sniDomainRe  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	splitRe      = regexp.MustCompile(`[,;\s]+`)
 	nonHexRe     = regexp.MustCompile(`[^0-9a-fA-F]`)
 	expireDateRe = regexp.MustCompile(`(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?`)
 	recoverable  = map[string]bool{"offline": true, "heartbeat_lost": true, "xray_unhealthy": true, "tunnel_disconnected": true}
 )
+
+func matchSNIDomain(s string) bool {
+	return len(s) >= 3 && len(s) <= 253 && sniDomainRe.MatchString(s)
+}
 
 func randIdx(n int) int {
 	if n <= 1 {
@@ -94,7 +98,7 @@ func NormalizeSNIDomain(raw string) string {
 		text = text[:i]
 	}
 	text = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(text), "."))
-	if !sniDomainRe.MatchString(text) || net.ParseIP(text) != nil {
+	if !matchSNIDomain(text) || net.ParseIP(text) != nil {
 		return ""
 	}
 	parts := strings.Split(text, ".")
@@ -180,7 +184,7 @@ func NormalizeRealityDest(rawDest, fallbackSNI string) string {
 	if host == "" {
 		return ""
 	}
-	if net.ParseIP(host) != nil || sniDomainRe.MatchString(host) || host == "localhost" {
+	if net.ParseIP(host) != nil || matchSNIDomain(host) || host == "localhost" {
 		return fmt.Sprintf("%s:%d", host, port)
 	}
 	return ""
