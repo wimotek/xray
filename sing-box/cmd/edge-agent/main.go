@@ -98,9 +98,11 @@ func (a *App) printBanner() {
 	if a.listenAddr == "::" {
 		listenDesc = ":: (IPv4+IPv6 双栈)"
 	}
-	cnDesc := "关闭 (允许回国流量)"
+	cnDesc := "允许回国 (默认)"
 	if a.cfg.BlockCN {
-		cnDesc = "开启 (禁止回国流量)"
+		cnDesc = "全局禁回国 (geosite:cn / geoip:cn)"
+	} else if a.cfg.CNBlockApps != "" || a.cfg.CNBlockDomains != "" {
+		cnDesc = fmt.Sprintf("默认允许回国 · 精细禁用应用:[%s] 域名:[%s]", fallbackText(a.cfg.CNBlockApps, "无"), fallbackText(a.cfg.CNBlockDomains, "无"))
 	}
 	fmt.Println("==================================================================")
 	fmt.Printf("   Wimotek Go Edge Agent (Single Binary | core=%s)\n", a.cfg.CoreType)
@@ -178,8 +180,10 @@ func (a *App) buildConfig(isStandalone bool, shortID string) map[string]any {
 		ServerNames:   a.cfg.ServerNameList(),
 		ListenAddr:    a.listenAddr,
 		IsStandalone:  isStandalone,
-		BlockCN:       a.cfg.BlockCN,
-		RuleSetDir:    a.cfg.RuleSetDir,
+		BlockCN:        a.cfg.BlockCN,
+		CNBlockApps:    a.cfg.CNBlockApps,
+		CNBlockDomains: a.cfg.CNBlockDomains,
+		RuleSetDir:     a.cfg.RuleSetDir,
 		Hy2Enabled:    a.cfg.Hy2Enabled,
 		Hy2Port:       a.cfg.Hy2Port,
 		Hy2CertPath:   a.hy2CertPath,
@@ -283,8 +287,10 @@ func (a *App) syncLoop() {
 			ServerNames:   a.cfg.ServerNames,
 			PBK:           a.pubKey,
 			SID:           a.shortID,
-			BlockCN:       a.cfg.BlockCN,
-			Hy2Enabled:    a.cfg.Hy2Enabled,
+			BlockCN:        a.cfg.BlockCN,
+			CNBlockApps:    a.cfg.CNBlockApps,
+			CNBlockDomains: a.cfg.CNBlockDomains,
+			Hy2Enabled:     a.cfg.Hy2Enabled,
 			Hy2Port:       a.cfg.Hy2Port,
 			Hy2SNI:        a.cfg.Hy2SNI,
 			Hy2Mport:      a.cfg.Hy2Mport,
@@ -389,6 +395,12 @@ func (a *App) syncLoop() {
 				if v, ok := nodeCfg["block_cn"]; ok && v != nil {
 					a.cfg.BlockCN = boolFromAny(v, a.cfg.BlockCN)
 				}
+				if v, ok := nodeCfg["cn_block_apps"]; ok && v != nil {
+					a.cfg.CNBlockApps = strings.TrimSpace(fmt.Sprint(v))
+				}
+				if v, ok := nodeCfg["cn_block_domains"]; ok && v != nil {
+					a.cfg.CNBlockDomains = strings.TrimSpace(fmt.Sprint(v))
+				}
 				if syncResp != nil {
 					a.clients = syncResp.Users
 				}
@@ -403,7 +415,9 @@ func (a *App) syncLoop() {
 					}
 					cnInfo := "允许回国"
 					if a.cfg.BlockCN {
-						cnInfo = "禁回国"
+						cnInfo = "全局禁回国"
+					} else if a.cfg.CNBlockApps != "" || a.cfg.CNBlockDomains != "" {
+						cnInfo = fmt.Sprintf("允许回国(精细禁用:%s)", strings.Trim(a.cfg.CNBlockApps+","+a.cfg.CNBlockDomains, ","))
 					}
 					fmt.Printf("[HubSync] ✅ 同步最新网络策略 (模式:%s, TCP:%d, dest:%s, %s, %s, 用户数:%d)\n",
 						a.netMode, a.cfg.Port, a.cfg.Dest, hy2Info, cnInfo, len(a.clients))

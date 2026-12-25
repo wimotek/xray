@@ -22,13 +22,34 @@ import (
 
 var nonHexPinRe = regexp.MustCompile(`[^0-9a-fA-F]`)
 
+var (
+	auditCacheMu    sync.RWMutex
+	auditCache      []models.AuditLog
+	auditCacheLimit int
+	auditCacheExp   time.Time
+)
+
 func listAuditLogs(limit int) []models.AuditLog {
+	if limit <= 0 {
+		limit = 150
+	}
+	now := time.Now()
+	auditCacheMu.RLock()
+	if auditCache != nil && auditCacheLimit >= limit && now.Before(auditCacheExp) {
+		n := limit
+		if len(auditCache) < n {
+			n = len(auditCache)
+		}
+		out := make([]models.AuditLog, n)
+		copy(out, auditCache[:n])
+		auditCacheMu.RUnlock()
+		return out
+	}
+	auditCacheMu.RUnlock()
+
 	d := db.Get().DB()
 	if d == nil {
 		return []models.AuditLog{}
-	}
-	if limit <= 0 {
-		limit = 150
 	}
 	rows, err := d.Query("SELECT id, COALESCE(level,'info'), COALESCE(event_type,''), COALESCE(node_id,''), COALESCE(node_name,''), COALESCE(ip,''), COALESCE(message,''), COALESCE(created_at,'') FROM audit_logs ORDER BY id DESC LIMIT ?", limit)
 	if err != nil {
@@ -42,6 +63,13 @@ func listAuditLogs(limit int) []models.AuditLog {
 			out = append(out, a)
 		}
 	}
+	cp := make([]models.AuditLog, len(out))
+	copy(cp, out)
+	auditCacheMu.Lock()
+	auditCache = cp
+	auditCacheLimit = limit
+	auditCacheExp = now.Add(5 * time.Second)
+	auditCacheMu.Unlock()
 	return out
 }
 
@@ -84,6 +112,7 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 			"nodes":           enrichedNodes,
 			"audit_logs":      auditLogs,
 			"reality_presets": common.GetRealityPresets(),
+			"cn_app_presets":  common.CNAppPresets,
 			"cluster_info":    clusterInfo,
 		})
 		return
@@ -221,6 +250,7 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 		"nodes":           enrichedNodes,
 		"audit_logs":      auditLogs,
 		"reality_presets": common.GetRealityPresets(),
+		"cn_app_presets":  common.CNAppPresets,
 		"cluster_info":    clusterInfo,
 	})
 }
@@ -337,11 +367,30 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 	}
 	blockCN := n.BlockCN
 	if _, ok := data["block_cn"]; ok {
-		if boolField(data, "block_cn", true) {
+		if boolField(data, "block_cn", false) {
 			blockCN = 1
 		} else {
 			blockCN = 0
 		}
+	}
+	cnBlockApps := n.CNBlockApps
+	if rawApps, ok := data["cn_block_apps"]; ok && rawApps != nil {
+		switch v := rawApps.(type) {
+		case []any:
+			parts := make([]string, 0, len(v))
+			for _, it := range v {
+				if s := strings.TrimSpace(fmt.Sprint(it)); s != "" {
+					parts = append(parts, s)
+				}
+			}
+			cnBlockApps = common.NormalizeCNBlockApps(strings.Join(parts, ","))
+		case string:
+			cnBlockApps = common.NormalizeCNBlockApps(v)
+		}
+	}
+	cnBlockDomains := n.CNBlockDomains
+	if _, ok := data["cn_block_domains"]; ok {
+		cnBlockDomains = common.NormalizeCNBlockDomains(strField(data, "cn_block_domains"))
 	}
 	hy2Enabled := n.Hy2Enabled
 	if _, ok := data["hy2_enabled"]; ok {
@@ -390,10 +439,10 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 	}
 
 	_, _ = d.Exec(`UPDATE nodes SET name=?, ip=?, port=?, dest=?, sni=?, server_names=?, sid=?, node_key=?,
-		block_cn=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, last_probe=''
+		block_cn=?, cn_block_apps=?, cn_block_domains=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, last_probe=''
 		WHERE node_id = ?`,
 		name, ip, port, dest, primarySNI, serverNamesStr, sid, nodeKey,
-		blockCN, hy2Enabled, hy2Port, hy2SNI, hy2Insecure, hy2Mport, nodeID)
+		blockCN, cnBlockApps, cnBlockDomains, hy2Enabled, hy2Port, hy2SNI, hy2Insecure, hy2Mport, nodeID)
 	db.Get().InvalidateNodesCache()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "节点网络配置已保存！"})
 }

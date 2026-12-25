@@ -19,7 +19,9 @@ services:
       # ==================== 以下均为可选参数（镜像已内置合理默认值，按需取消注释覆写） ====================
       # - TZ=Asia/Shanghai                             # 默认 Asia/Shanghai
       # - LOG_LEVEL=warn                               # 默认 warn；排查时改 info，屏蔽扫库日志可改 fatal（修改后需 docker compose up -d 生效）
-      # - BLOCK_CN=true                                # 默认 true（禁止回国流量，Hub 后台可随时修改）
+      # - BLOCK_CN=false                               # 默认 false（允许回国流量；设为 true 可全局禁止回国，Hub 后台可随时修改）
+      # - CN_BLOCK_APPS=                               # 选填：不开启全局禁回国时，精细禁用指定国内应用（如 wechat,qq,alipay）
+      # - CN_BLOCK_DOMAINS=                            # 选填：额外精细禁用的国内域名后缀（逗号分隔）
       # - NET_MODE=auto                                # 默认 auto（Hub 拨测裁决），可选 direct / reverse_wss
       # - SERVER_IP=你的公网IP或域名                     # 可选：手动指定对外上报 IPv4（默认自动探测）
       # - SERVER_IPV6=你的公网IPv6                       # 可选：手动指定对外上报 IPv6（默认自动探测）

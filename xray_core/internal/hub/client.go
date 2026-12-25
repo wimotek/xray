@@ -147,8 +147,10 @@ type HeartbeatParams struct {
 	ServerNames   string
 	PBK           string
 	SID           string
-	BlockCN       bool
-	Hy2Enabled    bool
+	BlockCN        bool
+	CNBlockApps    string
+	CNBlockDomains string
+	Hy2Enabled     bool
 	Hy2Port       int
 	Hy2SNI        string
 	Hy2Mport      string
@@ -218,6 +220,8 @@ func (c *Client) SendHeartbeat(p HeartbeatParams) (map[string]any, bool) {
 		"hy2_insecure":           hy2Ins,
 		"hy2_cert_sha256":        strings.ToLower(strings.TrimSpace(p.Hy2CertSHA256)),
 		"block_cn":               blockCN,
+		"cn_block_apps":          strings.TrimSpace(p.CNBlockApps),
+		"cn_block_domains":       strings.TrimSpace(p.CNBlockDomains),
 		"health":                 p.Health,
 	}
 	isBoot := c.NodeKey == ""

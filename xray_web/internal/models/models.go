@@ -61,6 +61,8 @@ type Node struct {
 	Hy2CertSHA256        string  `json:"hy2_cert_sha256"`
 	Hy2Mport             string  `json:"hy2_mport"`
 	BlockCN              int     `json:"block_cn"`
+	CNBlockApps          string  `json:"cn_block_apps"`
+	CNBlockDomains       string  `json:"cn_block_domains"`
 }
 
 type Card struct {

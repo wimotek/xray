@@ -26,6 +26,9 @@ type Store struct {
 	dialect       string
 	settingsMu    sync.RWMutex
 	settingsCache map[string]settingEntry
+	nodesMu       sync.RWMutex
+	nodesCache    []models.Node
+	nodesCacheExp time.Time
 }
 
 type settingEntry struct {
@@ -89,6 +92,7 @@ func (s *Store) ResetEngine() error {
 	s.dialect = ""
 	s.mu.Unlock()
 	s.clearLocalSettings()
+	s.InvalidateNodesCache()
 	if old != nil {
 		return old.Close()
 	}
@@ -279,7 +283,9 @@ func (s *Store) createSchema() error {
 				hy2_insecure INT DEFAULT 1,
 				hy2_cert_sha256 VARCHAR(128) DEFAULT '',
 				hy2_mport VARCHAR(128) DEFAULT '',
-				block_cn INT DEFAULT 1
+				block_cn INT DEFAULT 0,
+				cn_block_apps TEXT,
+				cn_block_domains TEXT
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 			`CREATE TABLE IF NOT EXISTS cards (
 				code VARCHAR(128) PRIMARY KEY,
@@ -396,7 +402,9 @@ func (s *Store) createSchema() error {
 				hy2_insecure INTEGER DEFAULT 1,
 				hy2_cert_sha256 TEXT DEFAULT '',
 				hy2_mport TEXT DEFAULT '',
-				block_cn INTEGER DEFAULT 1
+				block_cn INTEGER DEFAULT 0,
+				cn_block_apps TEXT DEFAULT '',
+				cn_block_domains TEXT DEFAULT ''
 			)`,
 			`CREATE TABLE IF NOT EXISTS cards (
 				code TEXT PRIMARY KEY,
@@ -481,7 +489,9 @@ func (s *Store) ensureLegacyColumns() {
 		{"hy2_insecure", "INT DEFAULT 1"},
 		{"hy2_cert_sha256", "VARCHAR(128) DEFAULT ''"},
 		{"hy2_mport", "VARCHAR(128) DEFAULT ''"},
-		{"block_cn", "INT DEFAULT 1"},
+		{"block_cn", "INT DEFAULT 0"},
+		{"cn_block_apps", "TEXT"},
+		{"cn_block_domains", "TEXT"},
 	}
 	for _, col := range nodeCols {
 		_, _ = d.Exec(fmt.Sprintf("ALTER TABLE nodes ADD COLUMN %s %s", col.name, col.def))
@@ -528,6 +538,8 @@ func (s *Store) clearLocalSettings() {
 	s.settingsMu.Unlock()
 }
 
+const settingsCacheTTL = 30 * time.Second
+
 func (s *Store) GetSetting(key, def string) string {
 	now := time.Now()
 	s.settingsMu.RLock()
@@ -542,7 +554,7 @@ func (s *Store) GetSetting(key, def string) string {
 
 	if raw, ok := cache.Get().Get("setting:" + key); ok {
 		s.settingsMu.Lock()
-		s.settingsCache[key] = settingEntry{val: raw, expire: now.Add(2 * time.Second)}
+		s.settingsCache[key] = settingEntry{val: raw, expire: now.Add(settingsCacheTTL)}
 		s.settingsMu.Unlock()
 		if raw == "" {
 			return def
@@ -558,14 +570,14 @@ func (s *Store) GetSetting(key, def string) string {
 	err := d.QueryRow(fmt.Sprintf("SELECT value FROM system_settings WHERE %s = ?", s.keyCol()), key).Scan(&val)
 	if err != nil {
 		s.settingsMu.Lock()
-		s.settingsCache[key] = settingEntry{val: "", expire: now.Add(2 * time.Second)}
+		s.settingsCache[key] = settingEntry{val: "", expire: now.Add(settingsCacheTTL)}
 		s.settingsMu.Unlock()
 		return def
 	}
 	v := val.String
 	_ = cache.Get().Set("setting:"+key, v, 300)
 	s.settingsMu.Lock()
-	s.settingsCache[key] = settingEntry{val: v, expire: now.Add(2 * time.Second)}
+	s.settingsCache[key] = settingEntry{val: v, expire: now.Add(settingsCacheTTL)}
 	s.settingsMu.Unlock()
 	if v == "" {
 		return def
@@ -575,9 +587,64 @@ func (s *Store) GetSetting(key, def string) string {
 
 func (s *Store) GetSettingsBatch(defaults map[string]string) map[string]string {
 	out := make(map[string]string, len(defaults))
-	for k, def := range defaults {
-		out[k] = s.GetSetting(k, def)
+	if len(defaults) == 0 {
+		return out
 	}
+	now := time.Now()
+	var misses []string
+	s.settingsMu.RLock()
+	for k, def := range defaults {
+		if ent, ok := s.settingsCache[k]; ok && now.Before(ent.expire) {
+			if ent.val == "" {
+				out[k] = def
+			} else {
+				out[k] = ent.val
+			}
+		} else {
+			misses = append(misses, k)
+		}
+	}
+	s.settingsMu.RUnlock()
+	if len(misses) == 0 {
+		return out
+	}
+	d := s.DB()
+	if d == nil {
+		for _, k := range misses {
+			out[k] = defaults[k]
+		}
+		return out
+	}
+	ph := make([]string, len(misses))
+	args := make([]any, len(misses))
+	for i, k := range misses {
+		ph[i] = "?"
+		args[i] = k
+	}
+	found := make(map[string]string, len(misses))
+	query := fmt.Sprintf("SELECT %s, value FROM system_settings WHERE %s IN (%s)", s.keyCol(), s.keyCol(), strings.Join(ph, ","))
+	if rows, err := d.Query(query, args...); err == nil {
+		defer rows.Close()
+		for rows.Next() {
+			var k string
+			var val sql.NullString
+			if rows.Scan(&k, &val) == nil {
+				found[k] = val.String
+			}
+		}
+	}
+	exp := now.Add(settingsCacheTTL)
+	s.settingsMu.Lock()
+	for _, k := range misses {
+		v := found[k]
+		s.settingsCache[k] = settingEntry{val: v, expire: exp}
+		if v == "" {
+			out[k] = defaults[k]
+		} else {
+			out[k] = v
+		}
+	}
+	s.settingsMu.Unlock()
 	return out
 }
 
@@ -606,7 +673,7 @@ func (s *Store) SetSettingsBatch(items map[string]string) error {
 	now := time.Now()
 	s.settingsMu.Lock()
 	for k, v := range items {
-		s.settingsCache[k] = settingEntry{val: v, expire: now.Add(2 * time.Second)}
+		s.settingsCache[k] = settingEntry{val: v, expire: now.Add(settingsCacheTTL)}
 	}
 	s.settingsMu.Unlock()
 	for k, v := range items {
@@ -635,6 +702,10 @@ func (s *Store) InvalidateUsersCache() {
 }
 
 func (s *Store) InvalidateNodesCache() {
+	s.nodesMu.Lock()
+	s.nodesCache = nil
+	s.nodesCacheExp = time.Time{}
+	s.nodesMu.Unlock()
 	cache.Get().Delete("cluster:nodes")
 }
 
@@ -676,6 +747,16 @@ func (s *Store) GetCachedNodes() []models.Node {
 }
 
 func (s *Store) ListAllNodes() []models.Node {
+	now := time.Now()
+	s.nodesMu.RLock()
+	if s.nodesCache != nil && now.Before(s.nodesCacheExp) {
+		out := make([]models.Node, len(s.nodesCache))
+		copy(out, s.nodesCache)
+		s.nodesMu.RUnlock()
+		return out
+	}
+	s.nodesMu.RUnlock()
+
 	d := s.DB()
 	if d == nil {
 		return nil
@@ -685,12 +766,18 @@ func (s *Store) ListAllNodes() []models.Node {
 		return nil
 	}
 	defer rows.Close()
-	var out []models.Node
+	out := []models.Node{}
 	for rows.Next() {
 		if n, err := ScanNode(rows); err == nil {
 			out = append(out, n)
 		}
 	}
+	cp := make([]models.Node, len(out))
+	copy(cp, out)
+	s.nodesMu.Lock()
+	s.nodesCache = cp
+	s.nodesCacheExp = now.Add(10 * time.Second)
+	s.nodesMu.Unlock()
 	return out
 }
 
@@ -704,7 +791,7 @@ const NodeSelectCols = `id, node_id, COALESCE(node_key,''), COALESCE(pending_key
 	COALESCE(last_heartbeat_ts,0), COALESCE(agent_health,''), COALESCE(last_probe,''),
 	COALESCE(core_type,'xray'), COALESCE(hy2_enabled,0), COALESCE(hy2_port,0),
 	COALESCE(hy2_sni,''), COALESCE(hy2_insecure,1), COALESCE(hy2_cert_sha256,''),
-	COALESCE(hy2_mport,''), COALESCE(block_cn,1)`
+	COALESCE(hy2_mport,''), COALESCE(block_cn,0), COALESCE(cn_block_apps,''), COALESCE(cn_block_domains,'')`
 
 const UserSelectCols = `id, username, COALESCE(password_hash,''), COALESCE(uuid,''), COALESCE(email,''),
 	COALESCE(traffic_limit_mb,0), COALESCE(used_mb,0), COALESCE(expire_date,''), COALESCE(role,'user'),
@@ -730,7 +817,7 @@ func ScanNode(row scanner) (models.Node, error) {
 		&n.LastHeartbeatTS, &n.AgentHealth, &n.LastProbe,
 		&n.CoreType, &n.Hy2Enabled, &n.Hy2Port,
 		&n.Hy2SNI, &n.Hy2Insecure, &n.Hy2CertSHA256,
-		&n.Hy2Mport, &n.BlockCN,
+		&n.Hy2Mport, &n.BlockCN, &n.CNBlockApps, &n.CNBlockDomains,
 	)
 	return n, err
 }

@@ -53,13 +53,92 @@ var SafeRealityTargets = []RealityPreset{
 	{Dest: "www.mozilla.org:443", SNI: "www.mozilla.org", ServerNames: []string{"www.mozilla.org", "addons.mozilla.org", "developer.mozilla.org"}, Label: "Mozilla 官网", Region: "全球开源"},
 }
 
+type CNAppPreset struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Group   string   `json:"group"`
+	Domains []string `json:"domains"`
+}
+
+var CNAppPresets = []CNAppPreset{
+	{ID: "wechat", Label: "微信", Group: "社交", Domains: []string{"weixin.qq.com", "wechat.com", "qlogo.cn", "wx.qq.com", "tenpay.com", "qpic.cn", "servicewechat.com", "wx.gtimg.com", "wx.qlogo.cn", "mmbiz.qpic.cn", "wechatapp.com", "wxs.qq.com"}},
+	{ID: "qq", Label: "QQ / 腾讯", Group: "社交", Domains: []string{"qq.com", "gtimg.cn", "gtimg.com", "qcloud.com", "im.qq.com", "qzone.com", "idqqimg.com", "qqmail.com"}},
+	{ID: "alipay", Label: "支付宝 / 蚂蚁", Group: "支付", Domains: []string{"alipay.com", "alipayobjects.com", "antgroup.com", "mybank.cn", "alipaydns.com", "alipaylog.com"}},
+	{ID: "bank", Label: "国内银行 / 云闪付", Group: "支付", Domains: []string{"unionpay.com", "95516.com", "icbc.com.cn", "ccb.com", "cmbchina.com", "abchina.com", "boc.cn", "bankcomm.com", "psbc.com", "cib.com.cn", "pingan.com"}},
+	{ID: "taobao", Label: "淘宝 / 天猫 / 阿里", Group: "电商", Domains: []string{"taobao.com", "tmall.com", "alicdn.com", "1688.com", "cainiao.com", "tbcache.com", "mmstat.com", "goofish.com"}},
+	{ID: "jd", Label: "京东", Group: "电商", Domains: []string{"jd.com", "360buyimg.com", "jd.hk", "jdcloud.com", "jcloudcs.com"}},
+	{ID: "baidu", Label: "百度", Group: "综合", Domains: []string{"baidu.com", "bdstatic.com", "baidupcs.com", "bdimg.com", "baidustatic.com"}},
+	{ID: "bilibili", Label: "B站 / 哔哩哔哩", Group: "影音", Domains: []string{"bilibili.com", "hdslb.com", "bilivideo.com", "bilivideo.cn", "biliapi.net", "biliapi.com", "acgvideo.com"}},
+	{ID: "douyin", Label: "抖音 / 字节跳动", Group: "影音", Domains: []string{"douyin.com", "iesdouyin.com", "snssdk.com", "byteimg.com", "douyinvod.com", "toutiao.com", "pstatp.com", "bytedance.com", "douyinpic.com"}},
+	{ID: "netease", Label: "网易 / 网易云", Group: "影音", Domains: []string{"163.com", "126.net", "126.com", "music.163.com", "music.126.net", "netease.com", "ydstatic.com"}},
+	{ID: "zhihu", Label: "知乎", Group: "社区", Domains: []string{"zhihu.com", "zhimg.com"}},
+	{ID: "apple_cn", Label: "Apple 国区 / 云上贵州", Group: "系统", Domains: []string{"icloud.com.cn", "apple.com.cn", "aaplimg.com", "cdn-apple.com"}},
+}
+
 var (
 	sniDomainRe  = regexp.MustCompile(`^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$`)
 	splitRe      = regexp.MustCompile(`[,;\s]+`)
 	nonHexRe     = regexp.MustCompile(`[^0-9a-fA-F]`)
 	expireDateRe = regexp.MustCompile(`(\d{4})-(\d{1,2})-(\d{1,2})(?:\s+(\d{1,2}):(\d{1,2})(?::(\d{1,2}))?)?`)
 	recoverable  = map[string]bool{"offline": true, "heartbeat_lost": true, "xray_unhealthy": true, "tunnel_disconnected": true}
+	cnAppIDSet   = func() map[string]bool {
+		m := make(map[string]bool, len(CNAppPresets))
+		for _, p := range CNAppPresets {
+			m[p.ID] = true
+		}
+		return m
+	}()
+	adminAuthMu    sync.RWMutex
+	adminAuthCache = map[string]time.Time{}
 )
+
+func NormalizeCNBlockApps(raw string) string {
+	seen := map[string]bool{}
+	var out []string
+	repl := strings.NewReplacer("，", ",", ";", ",", "\n", ",", "\r", ",", " ", ",")
+	for _, part := range strings.Split(repl.Replace(raw), ",") {
+		id := strings.ToLower(strings.TrimSpace(part))
+		if id != "" && cnAppIDSet[id] && !seen[id] {
+			seen[id] = true
+			out = append(out, id)
+		}
+	}
+	return strings.Join(out, ",")
+}
+
+func NormalizeCNBlockDomains(raw string) string {
+	seen := map[string]bool{}
+	var out []string
+	repl := strings.NewReplacer("，", ",", ";", ",", "\n", ",", "\r", ",", " ", ",")
+	for _, part := range strings.Split(repl.Replace(raw), ",") {
+		s := strings.ToLower(strings.TrimSpace(part))
+		s = strings.TrimPrefix(s, "domain:")
+		s = strings.TrimPrefix(s, "full:")
+		if i := strings.Index(s, "://"); i >= 0 {
+			s = s[i+3:]
+		}
+		for _, sep := range []string{"/", "?", "#"} {
+			if i := strings.Index(s, sep); i >= 0 {
+				s = s[:i]
+			}
+		}
+		if i := strings.Index(s, ":"); i >= 0 {
+			s = s[:i]
+		}
+		s = strings.Trim(s, ".")
+		if s == "" || !strings.Contains(s, ".") || strings.ContainsAny(s, " \t\r\n*\"'<>\\") {
+			continue
+		}
+		if !seen[s] {
+			seen[s] = true
+			out = append(out, s)
+			if len(out) >= 100 {
+				break
+			}
+		}
+	}
+	return strings.Join(out, ",")
+}
 
 func matchSNIDomain(s string) bool {
 	return len(s) >= 3 && len(s) <= 253 && sniDomainRe.MatchString(s)
@@ -550,6 +629,16 @@ func CheckAdmin(r *http.Request, u, p string) bool {
 			return false
 		}
 	}
+	wantHash := db.HashPwd(p)
+	cacheKey := u + "\x00" + wantHash
+	now := time.Now()
+	adminAuthMu.RLock()
+	if exp, hit := adminAuthCache[cacheKey]; hit && now.Before(exp) {
+		adminAuthMu.RUnlock()
+		return true
+	}
+	adminAuthMu.RUnlock()
+
 	failKey := ""
 	if ip != "" && !wl {
 		failKey = "rl:admin_auth_fail:" + ip
@@ -565,8 +654,19 @@ func CheckAdmin(r *http.Request, u, p string) bool {
 	}
 	var role, storedHash string
 	err := d.QueryRow("SELECT role, password_hash FROM users WHERE (username = ? OR email = ?) LIMIT 1", u, u).Scan(&role, &storedHash)
-	wantHash := db.HashPwd(p)
 	ok := err == nil && role == "admin" && subtle.ConstantTimeCompare([]byte(storedHash), []byte(wantHash)) == 1
+	if ok {
+		adminAuthMu.Lock()
+		if len(adminAuthCache) > 128 {
+			for k, exp := range adminAuthCache {
+				if now.After(exp) {
+					delete(adminAuthCache, k)
+				}
+			}
+		}
+		adminAuthCache[cacheKey] = now.Add(15 * time.Second)
+		adminAuthMu.Unlock()
+	}
 	if failKey != "" {
 		if ok {
 			cache.Get().Delete(failKey)
@@ -918,6 +1018,7 @@ func EnrichNodeMap(n models.Node, nowTS float64) map[string]any {
 		"core_type": n.CoreType, "hy2_enabled": n.Hy2Enabled, "hy2_port": n.Hy2Port,
 		"hy2_sni": n.Hy2SNI, "hy2_insecure": n.Hy2Insecure, "hy2_cert_sha256": n.Hy2CertSHA256,
 		"hy2_mport": n.Hy2Mport, "block_cn": n.BlockCN,
+		"cn_block_apps": n.CNBlockApps, "cn_block_domains": n.CNBlockDomains,
 		"heartbeat_age_sec":  ComputeHeartbeatAgeSec(n, nowTS),
 		"agent_health_info":  ParseAgentHealth(n.AgentHealth),
 		"last_probe_info":    ParseLastProbe(n.LastProbe),

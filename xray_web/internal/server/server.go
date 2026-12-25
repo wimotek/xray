@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	qrcode "github.com/skip2/go-qrcode"
@@ -36,6 +38,82 @@ func New(webFS fs.FS) *Server {
 	return s
 }
 
+var gzipWriterPool = sync.Pool{
+	New: func() any {
+		gw, _ := gzip.NewWriterLevel(nil, gzip.BestSpeed)
+		return gw
+	},
+}
+
+type gzipResponseWriter struct {
+	http.ResponseWriter
+	gz      *gzip.Writer
+	decided bool
+	useGzip bool
+}
+
+func (g *gzipResponseWriter) decide() {
+	if g.decided {
+		return
+	}
+	g.decided = true
+	h := g.ResponseWriter.Header()
+	if h.Get("Content-Encoding") != "" {
+		return
+	}
+	ct := strings.ToLower(h.Get("Content-Type"))
+	if strings.Contains(ct, "application/json") || strings.HasPrefix(ct, "text/plain") {
+		g.useGzip = true
+		h.Del("Content-Length")
+		h.Set("Content-Encoding", "gzip")
+		h.Add("Vary", "Accept-Encoding")
+		gw := gzipWriterPool.Get().(*gzip.Writer)
+		gw.Reset(g.ResponseWriter)
+		g.gz = gw
+	}
+}
+
+func (g *gzipResponseWriter) WriteHeader(statusCode int) {
+	if statusCode != http.StatusNoContent && statusCode != http.StatusNotModified {
+		g.decide()
+	} else {
+		g.decided = true
+	}
+	g.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (g *gzipResponseWriter) Write(p []byte) (int, error) {
+	g.decide()
+	if g.useGzip && g.gz != nil {
+		return g.gz.Write(p)
+	}
+	return g.ResponseWriter.Write(p)
+}
+
+func (g *gzipResponseWriter) Close() {
+	if g.gz != nil {
+		_ = g.gz.Close()
+		gzipWriterPool.Put(g.gz)
+		g.gz = nil
+	}
+}
+
+func shouldSkipGzip(r *http.Request) bool {
+	if r.Method == http.MethodHead {
+		return true
+	}
+	if !strings.Contains(strings.ToLower(r.Header.Get("Accept-Encoding")), "gzip") {
+		return true
+	}
+	if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		return true
+	}
+	p := r.URL.Path
+	return strings.HasPrefix(p, "/api/tunnel/") ||
+		strings.Contains(p, "/download") ||
+		p == "/api/qrcode"
+}
+
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
@@ -43,6 +121,12 @@ func (s *Server) Handler() http.Handler {
 			w.Header().Set("Cache-Control", "private, no-store, max-age=0")
 			w.Header().Set("CDN-Cache-Control", "no-store")
 			w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
+			if !shouldSkipGzip(r) {
+				gw := &gzipResponseWriter{ResponseWriter: w}
+				defer gw.Close()
+				s.mux.ServeHTTP(gw, r)
+				return
+			}
 		} else if strings.HasPrefix(p, "/assets/") {
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 		}

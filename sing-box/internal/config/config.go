@@ -31,6 +31,8 @@ type Config struct {
 	Dest             string
 	ServerNames      string
 	BlockCN          bool
+	CNBlockApps      string
+	CNBlockDomains   string
 	Hy2Enabled       bool
 	Hy2Port          int
 	Hy2SNI           string
@@ -186,7 +188,9 @@ func Load() *Config {
 		HealthPort:       parseInt(os.Getenv("HEALTH_PORT"), 10087),
 		Dest:             dest,
 		ServerNames:      serverNames,
-		BlockCN:          ParseBool(os.Getenv("BLOCK_CN"), true),
+		BlockCN:          ParseBool(os.Getenv("BLOCK_CN"), false),
+		CNBlockApps:      strings.TrimSpace(os.Getenv("CN_BLOCK_APPS")),
+		CNBlockDomains:   strings.TrimSpace(os.Getenv("CN_BLOCK_DOMAINS")),
 		Hy2Enabled:       ParseBool(os.Getenv("HY2_ENABLED"), hy2DefaultEnabled),
 		Hy2Port:          parseInt(os.Getenv("HY2_PORT"), port),
 		Hy2SNI:           hy2SNI,

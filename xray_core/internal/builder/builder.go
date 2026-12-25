@@ -28,8 +28,10 @@ type BuildParams struct {
 	ServerNames   []string
 	ListenAddr    string
 	IsStandalone  bool
-	BlockCN       bool
-	RuleSetDir    string
+	BlockCN        bool
+	CNBlockApps    string
+	CNBlockDomains string
+	RuleSetDir     string
 	Hy2Enabled    bool
 	Hy2Port       int
 	Hy2CertPath   string
@@ -60,6 +62,84 @@ func parseDestHostPort(dest, fallbackHost string) (string, int) {
 		host = fallbackHost
 	}
 	return host, 443
+}
+
+var cnAppDomains = map[string][]string{
+	"wechat":   {"weixin.qq.com", "wechat.com", "qlogo.cn", "wx.qq.com", "tenpay.com", "qpic.cn", "servicewechat.com", "wx.gtimg.com", "wx.qlogo.cn", "mmbiz.qpic.cn", "wechatapp.com", "wxs.qq.com"},
+	"qq":       {"qq.com", "gtimg.cn", "gtimg.com", "qcloud.com", "im.qq.com", "qzone.com", "idqqimg.com", "qqmail.com"},
+	"alipay":   {"alipay.com", "alipayobjects.com", "antgroup.com", "mybank.cn", "alipaydns.com", "alipaylog.com"},
+	"taobao":   {"taobao.com", "tmall.com", "alicdn.com", "1688.com", "cainiao.com", "tbcache.com", "mmstat.com", "goofish.com"},
+	"jd":       {"jd.com", "360buyimg.com", "jd.hk", "jdcloud.com", "jcloudcs.com"},
+	"baidu":    {"baidu.com", "bdstatic.com", "baidupcs.com", "bdimg.com", "baidustatic.com"},
+	"bilibili": {"bilibili.com", "hdslb.com", "bilivideo.com", "bilivideo.cn", "biliapi.net", "biliapi.com", "acgvideo.com"},
+	"douyin":   {"douyin.com", "iesdouyin.com", "snssdk.com", "byteimg.com", "douyinvod.com", "toutiao.com", "pstatp.com", "bytedance.com", "douyinpic.com"},
+	"netease":  {"163.com", "126.net", "126.com", "music.163.com", "music.126.net", "netease.com", "ydstatic.com"},
+	"zhihu":    {"zhihu.com", "zhimg.com"},
+	"bank":     {"unionpay.com", "95516.com", "icbc.com.cn", "ccb.com", "cmbchina.com", "abchina.com", "boc.cn", "bankcomm.com", "psbc.com", "cib.com.cn", "pingan.com"},
+	"apple_cn": {"icloud.com.cn", "apple.com.cn", "aaplimg.com", "cdn-apple.com"},
+}
+
+func splitCSV(raw string) []string {
+	var out []string
+	cur := strings.NewReplacer(";", ",", "\n", ",", "\r", ",", "，", ",", " ", ",")
+	for _, part := range strings.Split(cur.Replace(raw), ",") {
+		p := strings.TrimSpace(part)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func cleanDomainSuffix(raw string) string {
+	s := strings.ToLower(strings.TrimSpace(raw))
+	if s == "" {
+		return ""
+	}
+	s = strings.TrimPrefix(s, "domain:")
+	s = strings.TrimPrefix(s, "full:")
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	for _, sep := range []string{"/", "?", "#"} {
+		if i := strings.Index(s, sep); i >= 0 {
+			s = s[:i]
+		}
+	}
+	if i := strings.Index(s, ":"); i >= 0 {
+		s = s[:i]
+	}
+	s = strings.Trim(s, ".")
+	if s == "" || !strings.Contains(s, ".") {
+		return ""
+	}
+	if strings.ContainsAny(s, " \t\r\n*\"'<>\\") {
+		return ""
+	}
+	return s
+}
+
+func resolveCNBlockDomains(appsCSV, customDomainsCSV string) []string {
+	seen := make(map[string]bool)
+	var out []string
+	add := func(d string) {
+		c := cleanDomainSuffix(d)
+		if c != "" && !seen[c] {
+			seen[c] = true
+			out = append(out, c)
+		}
+	}
+	for _, appID := range splitCSV(appsCSV) {
+		if list, ok := cnAppDomains[strings.ToLower(appID)]; ok {
+			for _, d := range list {
+				add(d)
+			}
+		}
+	}
+	for _, rawD := range splitCSV(customDomainsCSV) {
+		add(rawD)
+	}
+	return out
 }
 
 func BuildConfig(p BuildParams) map[string]any {
@@ -99,6 +179,16 @@ func buildXrayConfig(p BuildParams) map[string]any {
 			map[string]any{"type": "field", "domain": []string{"geosite:cn"}, "outboundTag": "blocked"},
 			map[string]any{"type": "field", "ip": []string{"geoip:cn"}, "outboundTag": "blocked"},
 		)
+	} else if blockDomains := resolveCNBlockDomains(p.CNBlockApps, p.CNBlockDomains); len(blockDomains) > 0 {
+		xrayDomains := make([]string, 0, len(blockDomains))
+		for _, d := range blockDomains {
+			xrayDomains = append(xrayDomains, "domain:"+d)
+		}
+		routingRules = append(routingRules, map[string]any{
+			"type":        "field",
+			"domain":      xrayDomains,
+			"outboundTag": "blocked",
+		})
 	}
 
 	outbounds := []map[string]any{
@@ -454,6 +544,11 @@ func buildSingboxConfig(p BuildParams) map[string]any {
 		if !hasGeosite {
 			rules = append(rules, map[string]any{"domain_suffix": []string{".cn"}, "action": "reject"})
 		}
+	} else if blockDomains := resolveCNBlockDomains(p.CNBlockApps, p.CNBlockDomains); len(blockDomains) > 0 {
+		rules = append(rules, map[string]any{
+			"domain_suffix": blockDomains,
+			"action":        "reject",
+		})
 	}
 
 	routeCfg := map[string]any{

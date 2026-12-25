@@ -227,12 +227,12 @@ onMounted(async () => {
         adminPassword.value = parsed.password || ''
         systemLoading.value = false
 
-        // 后台静默同步最新数据库状态，不阻塞首屏渲染
-        const syncTasks = [refreshUserInfo()]
+        // 后台静默同步最新数据库状态，不阻塞首屏渲染（管理员只请求单次 admin/data，避免双并发）
         if (currentUser.role === 'admin') {
-          syncTasks.push(loadAdminData())
+          loadAdminData()
+        } else {
+          refreshUserInfo()
         }
-        Promise.all(syncTasks)
         return
       }
     } catch (_) {

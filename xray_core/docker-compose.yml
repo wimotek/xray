@@ -18,8 +18,10 @@ services:
       # - CLUSTER_TOKEN=xray_cluster_secret_key_2026
       # ==================== 以下均为可选参数（镜像已内置合理默认值，按需取消注释覆写） ====================
       # - TZ=Asia/Shanghai                             # 默认 Asia/Shanghai
-      # - BLOCK_CN=true                                # 默认 true（禁止回国流量，Hub 后台可随时修改）
-      # - HY2_ENABLED=true                             # 可选：启用 Xray 原生 Hysteria2 (UDP/QUIC)，Hub 后台也可随时开关
+      # - BLOCK_CN=false                               # 默认 false（允许回国流量；设为 true 可全局禁回国，Hub 后台可随时修改）
+      # - CN_BLOCK_APPS=                               # 可选：默认允许回国时精细禁用指定国内应用（wechat,qq,alipay,taobao,jd,baidu,bilibili,douyin,netease,zhihu,bank,apple_cn）
+      # - CN_BLOCK_DOMAINS=                            # 可选：精细禁用的国内域名后缀（逗号分隔，如 example.cn,myapi.cn）
+      # - HY2_ENABLED=true                             # 默认关闭（Hub 后台可随时开启 Xray 原生 Hysteria2 UDP/QUIC）
       # - HY2_PORT=443                                 # 默认跟随 PORT
       # - HY2_SNI=www.bing.com                         # Hysteria2 TLS SNI
       # - HY2_MPORT=20000-30000                        # 可选：UDP 跳跃端口段（需宿主机配置 iptables/nftables 转发）

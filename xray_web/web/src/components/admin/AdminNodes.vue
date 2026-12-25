@@ -156,6 +156,9 @@
                   <span v-if="node.core_type === 'singbox'" class="net-mode-pill pill-singbox" title="Sing-box 双协议内核 (VLESS-REALITY + Hysteria2)">
                     ⚡ Sing-box
                   </span>
+                  <span v-else class="net-mode-pill pill-xray" title="Xray 双协议内核 (VLESS-REALITY + 原生 Hysteria2)">
+                    💠 Xray
+                  </span>
                   <span v-if="node.net_mode === 'reverse_wss'" class="net-mode-pill pill-wss">
                     🔀 WSS反穿
                   </span>
@@ -164,24 +167,20 @@
                   </span>
                   <span
                     v-if="node.hy2_enabled === 1 && node.hy2_port > 0 && node.net_mode !== 'reverse_wss'"
-                    class="net-mode-pill pill-hy2"
-                    :title="`Hysteria2 UDP 已启用 (端口: ${node.hy2_port}${node.hy2_mport ? `, 跳跃: ${node.hy2_mport}` : ''}, SNI: ${node.hy2_sni || node.sni})`"
+                    class="net-mode-pill"
+                    :class="node.agent_health_info?.hy2_ready === false ? 'pill-hy2-warn' : 'pill-hy2'"
+                    :title="node.agent_health_info?.hy2_ready === false
+                      ? `Hysteria2 已配置 (端口: ${node.hy2_port})，但节点自检报告 Hy2 尚未就绪（请检查 UDP 端口/TLS 证书或升级节点镜像）`
+                      : `Hysteria2 UDP 已就绪 (端口: ${node.hy2_port}${node.hy2_mport ? `, 跳跃: ${node.hy2_mport}` : ''}, SNI: ${node.hy2_sni || node.sni})`"
                   >
-                    🌀 Hy2:{{ node.hy2_port }}{{ node.hy2_mport ? ` · 跳:${node.hy2_mport}` : '' }}
+                    {{ node.agent_health_info?.hy2_ready === false ? '⚠️' : '🌀' }} Hy2:{{ node.hy2_port }}{{ node.agent_health_info?.hy2_ready === false ? ' · 待就绪' : (node.hy2_mport ? ` · 跳:${node.hy2_mport}` : '') }}
                   </span>
                   <span
-                    v-if="node.block_cn === undefined || Number(node.block_cn) !== 0"
-                    class="net-mode-pill pill-block-cn"
-                    title="已拦截回国流量 (geosite:cn / geoip:cn)，可在「配置」中修改"
+                    class="net-mode-pill"
+                    :class="getCnPolicyPillClass(node)"
+                    :title="formatCnPolicyTitle(node)"
                   >
-                    🚫 禁回国
-                  </span>
-                  <span
-                    v-else
-                    class="net-mode-pill pill-allow-cn"
-                    title="已允许回国流量，可在「配置」中关闭"
-                  >
-                    🔓 允许回国
+                    {{ formatCnPolicyBadge(node) }}
                   </span>
                 </div>
                 <div style="font-size: 11px; color: #38bdf8; font-family: var(--font-mono);">{{ node.ip }}:{{ node.port }}</div>
@@ -791,24 +790,62 @@
           </div>
         </div>
 
-        <!-- 回国流量管控策略 -->
+        <!-- 回国流量管控策略（默认允许回国，可全局禁用或精细禁用） -->
         <div class="cn-policy-box">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <span style="font-size: 12px; font-weight: 700; color: #34d399;">🛡️ 回国流量管控（防滥用 / 节点安全）</span>
+          <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
+            <span style="font-size: 12px; font-weight: 700; color: #34d399;">🛡️ 回国流量管控（默认允许回国）</span>
             <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
               <input type="checkbox" v-model="configForm.block_cn" />
-              <span>禁止回国流量 (默认开启)</span>
+              <span>全局禁止回国流量</span>
             </label>
           </div>
-          <div style="font-size: 11px; color: #94a3b8; margin-top: 6px; line-height: 1.45;">
-            开启后节点将在内核路由层直接拦截中国大陆域名与 IP（geosite-cn / geoip-cn）；关闭则允许经由本节点回访国内站点。保存后约 60 秒内自动同步生效。
+          <div style="font-size: 11px; color: #94a3b8; margin-top: 5px; line-height: 1.45;">
+            {{ configForm.block_cn
+              ? '已启用全局禁回国：拦截全部中国大陆域名/IP（geosite:cn / geoip:cn），防止滥用及 GFW 主动探测（保存后约 60 秒同步生效）。'
+              : '默认允许全部回国流量经本节点转发；如需防 GFW 或限制特定国内应用，可在下方精细勾选需要禁用的应用/域名，或勾选上方「全局禁止回国流量」。' }}
+          </div>
+          <div v-if="!configForm.block_cn" class="cn-block-panel">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
+              <span style="font-size: 11px; font-weight: 600; color: #cbd5e1;">精细禁用指定国内应用（可选，其余回国流量正常放行）：</span>
+              <div style="display: flex; gap: 6px;">
+                <button type="button" class="btn-copy-tag" @click="applyCnPreset('wechat_only')">仅禁微信</button>
+                <button type="button" class="btn-copy-tag" @click="applyCnPreset('common')">禁社交+支付</button>
+                <button type="button" class="btn-copy-tag" @click="applyCnPreset('clear')">清空</button>
+              </div>
+            </div>
+            <div class="cn-app-grid">
+              <label
+                v-for="app in cnAppOptions"
+                :key="app.id"
+                class="cn-app-chip"
+                :class="{ active: configForm.cn_block_apps.includes(app.id) }"
+              >
+                <input
+                  type="checkbox"
+                  :value="app.id"
+                  v-model="configForm.cn_block_apps"
+                />
+                <span>{{ app.label }}</span>
+              </label>
+            </div>
+            <div style="margin-top: 8px;">
+              <label style="display: block; font-size: 11px; color: #cbd5e1; margin-bottom: 4px;">
+                自定义禁用域名后缀（逗号分隔，命中则阻断，其余回国流量放行）：
+              </label>
+              <input
+                v-model="configForm.cn_block_domains"
+                type="text"
+                class="cyber-input modal-input font-mono"
+                placeholder="例如: example.cn, weixin.qq.com（留空不禁用）"
+              />
+            </div>
           </div>
         </div>
 
         <!-- Hysteria2 UDP 双协议配置区 (Xray / Sing-box 通用) -->
         <div class="hy2-config-box">
           <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-            <span style="font-size: 12px; font-weight: 700; color: #c084fc;">🌀 Hysteria2 UDP 策略 (Xray / Sing-box)</span>
+            <span style="font-size: 12px; font-weight: 700; color: #c084fc;">🌀 {{ configForm.core_type === 'singbox' ? 'Sing-box' : 'Xray' }} Hysteria2 UDP 策略</span>
             <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
               <input type="checkbox" v-model="configForm.hy2_enabled" />
               <span>启用 Hysteria2 (UDP)</span>
@@ -1005,6 +1042,67 @@ const realityPresets = ref([
   { dest: 'www.mozilla.org:443', sni: 'www.mozilla.org', server_names: ['www.mozilla.org', 'addons.mozilla.org', 'developer.mozilla.org'], label: 'Mozilla 官网', region: '全球开源' }
 ])
 
+const cnAppOptions = [
+  { id: 'wechat', label: '微信' },
+  { id: 'qq', label: 'QQ / 腾讯' },
+  { id: 'alipay', label: '支付宝 / 蚂蚁' },
+  { id: 'bank', label: '银行 / 云闪付' },
+  { id: 'taobao', label: '淘宝 / 阿里' },
+  { id: 'jd', label: '京东' },
+  { id: 'baidu', label: '百度' },
+  { id: 'bilibili', label: 'B站' },
+  { id: 'douyin', label: '抖音 / 字节' },
+  { id: 'netease', label: '网易云' },
+  { id: 'zhihu', label: '知乎' },
+  { id: 'apple_cn', label: 'Apple 国区' }
+]
+const cnAppLabelMap = Object.fromEntries(cnAppOptions.map(a => [a.id, a.label]))
+
+const parseCsvList = (raw) => {
+  if (Array.isArray(raw)) return raw.map(v => String(v || '').trim()).filter(Boolean)
+  return String(raw || '').split(/[,;\s，]+/).map(v => v.trim()).filter(Boolean)
+}
+
+const getCnPolicyPillClass = (node) => {
+  if (Number(node.block_cn || 0) === 1) return 'pill-block-cn'
+  if (parseCsvList(node.cn_block_apps).length || parseCsvList(node.cn_block_domains).length) return 'pill-partial-cn'
+  return 'pill-allow-cn'
+}
+
+const formatCnPolicyBadge = (node) => {
+  if (Number(node.block_cn || 0) === 1) return '🚫 全局禁回国'
+  const apps = parseCsvList(node.cn_block_apps)
+  const domains = parseCsvList(node.cn_block_domains)
+  const total = apps.length + domains.length
+  if (!total) return '🔓 允许回国'
+  if (apps.length) {
+    const first = cnAppLabelMap[apps[0]] || apps[0]
+    return total === 1 ? `🛡️ 禁回国 · 禁用${first}` : `🛡️ 禁回国 · 禁用${first}等${total}项`
+  }
+  return `🛡️ 禁回国 · ${domains.length}自定义域`
+}
+
+const formatCnPolicyTitle = (node) => {
+  if (Number(node.block_cn || 0) === 1) {
+    return '已全局拦截全部回国流量 (geosite:cn / geoip:cn)，可在「配置」中调整'
+  }
+  const apps = parseCsvList(node.cn_block_apps).map(id => cnAppLabelMap[id] || id)
+  const domains = parseCsvList(node.cn_block_domains)
+  if (!apps.length && !domains.length) {
+    return '默认允许全部回国流量，可在「配置」中全局禁止或精细禁用指定应用'
+  }
+  const parts = []
+  if (apps.length) parts.push(`禁用应用: ${apps.join('、')}`)
+  if (domains.length) parts.push(`自定义域名: ${domains.join(', ')}`)
+  return `默认允许回国流量，精细禁用 → ${parts.join('；')}`
+}
+
+const applyCnPreset = (mode) => {
+  if (mode === 'wechat_only') configForm.cn_block_apps = ['wechat']
+  else if (mode === 'common') configForm.cn_block_apps = ['wechat', 'qq', 'alipay', 'bank']
+  else configForm.cn_block_apps = []
+}
+
 const configForm = reactive({
   node_id: '',
   name: '',
@@ -1015,7 +1113,9 @@ const configForm = reactive({
   sid: '',
   node_key: '',
   core_type: 'xray',
-  block_cn: true,
+  block_cn: false,
+  cn_block_apps: [],
+  cn_block_domains: '',
   hy2_enabled: false,
   hy2_port: 443,
   hy2_sni: '',
@@ -1328,7 +1428,8 @@ const generatedDockerComposeYaml = computed(() => {
       '      - HY2_PORT=443',
       '      - HY2_SNI=www.bing.com',
       '      # - HY2_MPORT=20000-30000 # 选填: UDP 跳跃端口段(需配合宿主机 iptables/nftables 转发，Hub 后台也可随时修改)',
-      '      # - BLOCK_CN=true # 默认关闭回国流量 (Hub 后台可修改)',
+      '      # - BLOCK_CN=false # 默认允许回国流量 (设为 true 全局禁止，Hub 后台也可随时修改)',
+      '      # - CN_BLOCK_APPS= # 选填: 精细禁用国内应用 (如 wechat,qq,alipay)',
       '      # - DEST=www.amd.com:443 # 留空首次启动自动随机分配安全伪装目标',
       '      # - SERVER_NAMES=www.amd.com # 留空与 DEST 自动配对',
       '      # - HY2_UP_MBPS=200 # 选填: 宿主机上行带宽上限 (Mbps)',
@@ -1347,12 +1448,13 @@ const generatedDockerComposeYaml = computed(() => {
     '    environment:',
     `      - PANEL_URL=${panelUrl}`,
     `      # - CLUSTER_TOKEN=${token} # 选填: 主控已开启免审核可省略`,
-      '      # - PORT=443 # 选填: 默认443',
-      '      # - HY2_ENABLED=true # 选填: 启用 Xray 原生 Hysteria2 (UDP/QUIC，Hub 后台也可开关)',
+      '      - PORT=443 # 选填: 默认443',
+      '      # - HY2_ENABLED=true # 默认关闭 (可在 Hub 后台一键开启 Xray 原生 Hysteria2 UDP)',
       '      # - HY2_PORT=443 # 选填: 默认跟随 PORT',
       '      # - HY2_SNI=www.bing.com # 选填: Hysteria2 TLS SNI',
       '      # - HY2_MPORT=20000-30000 # 选填: UDP 跳跃端口段(需配合宿主机 iptables/nftables 转发)',
-      '      # - BLOCK_CN=true # 默认关闭回国流量 (Hub 后台可修改)',
+      '      # - BLOCK_CN=false # 默认允许回国流量 (设为 true 全局禁止，Hub 后台也可精细禁用)',
+      '      # - CN_BLOCK_APPS= # 选填: 精细禁用国内应用 (如 wechat,qq,alipay)',
       '      # - DEST=www.amd.com:443 # 留空首次启动自动随机分配安全伪装目标',
       '      # - SERVER_NAMES=www.amd.com # 留空与 DEST 自动配对',
       '    volumes:',
@@ -1384,7 +1486,8 @@ const generatedDockerOneLiner = computed(() => {
       '  -e HY2_ENABLED=true \\',
       '  -e HY2_PORT=443 \\',
       '  -e HY2_SNI=www.bing.com \\',
-      '  # -e BLOCK_CN=true \\',
+      '  # -e BLOCK_CN=false \\',
+      '  # -e CN_BLOCK_APPS= \\',
       '  # -e DEST=www.amd.com:443 \\',
       '  # -e SERVER_NAMES=www.amd.com \\',
       '  -v ./data:/data \\',
@@ -1398,11 +1501,12 @@ const generatedDockerOneLiner = computed(() => {
     '  --network=host \\',
     `  -e PANEL_URL="${panelUrl}" \\`,
     `  # -e CLUSTER_TOKEN="${token}" \\`,
-    '  # -e PORT=443 \\',
+    '  -e PORT=443 \\',
     '  # -e HY2_ENABLED=true \\',
     '  # -e HY2_PORT=443 \\',
     '  # -e HY2_SNI=www.bing.com \\',
-    '  # -e BLOCK_CN=true \\',
+    '  # -e BLOCK_CN=false \\',
+    '  # -e CN_BLOCK_APPS= \\',
     '  # -e DEST=www.amd.com:443 \\',
     '  # -e SERVER_NAMES=www.amd.com \\',
     '  -v ./data:/data \\',
@@ -1785,10 +1889,11 @@ const handlePingAllNodes = async () => {
 const startPolling = () => {
   if (pollTimer) return
   pollTimer = setInterval(() => {
-    if (isTabActive && (typeof document === 'undefined' || !document.hidden)) {
+    const anyModalOpen = showConfigModal.value || showPermModal.value || showDeployModal.value
+    if (isTabActive && !anyModalOpen && (typeof document === 'undefined' || !document.hidden)) {
       fetchNodes(true)
     }
-  }, 10000)
+  }, 30000)
 }
 
 const stopPolling = () => {
@@ -1918,7 +2023,9 @@ const openConfigModal = (node) => {
   configForm.sid = node.sid
   configForm.node_key = node.node_key
   configForm.core_type = node.core_type || 'xray'
-  configForm.block_cn = node.block_cn === undefined ? true : Number(node.block_cn) !== 0
+  configForm.block_cn = Number(node.block_cn || 0) === 1
+  configForm.cn_block_apps = parseCsvList(node.cn_block_apps)
+  configForm.cn_block_domains = node.cn_block_domains || ''
   configForm.hy2_enabled = Number(node.hy2_enabled || 0) === 1
   configForm.hy2_port = Number(node.hy2_port || 0) > 0 ? Number(node.hy2_port) : Number(node.port || 443)
   configForm.hy2_sni = node.hy2_sni || 'www.bing.com'
@@ -1939,6 +2046,8 @@ const submitNodeConfig = async () => {
       admin_user: props.currentUser.username,
       admin_pwd: props.adminPassword,
       ...configForm,
+      cn_block_apps: configForm.cn_block_apps.join(','),
+      cn_block_domains: String(configForm.cn_block_domains || '').trim(),
       sni: snis[0],
       server_names: snis.join(',')
     })
@@ -2731,10 +2840,22 @@ const handleRevokeDelete = async (nodeId) => {
   border: 1px solid rgba(168, 85, 247, 0.35);
 }
 
+.pill-xray {
+  background: rgba(56, 189, 248, 0.14);
+  color: #38bdf8;
+  border: 1px solid rgba(56, 189, 248, 0.35);
+}
+
 .pill-hy2 {
   background: rgba(6, 182, 212, 0.15);
   color: #22d3ee;
   border: 1px solid rgba(6, 182, 212, 0.35);
+}
+
+.pill-hy2-warn {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border: 1px solid rgba(245, 158, 11, 0.4);
 }
 
 .deploy-core-switcher {
@@ -2791,6 +2912,39 @@ const handleRevokeDelete = async (nodeId) => {
   border-radius: 6px;
   padding: 10px 12px;
   margin-bottom: 12px;
+}
+
+.cn-block-panel {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed rgba(16, 185, 129, 0.28);
+}
+
+.cn-app-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.cn-app-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(51, 65, 85, 0.7);
+  color: #cbd5e1;
+  font-size: 11px;
+  cursor: pointer;
+  user-select: none;
+  transition: all 0.15s ease;
+}
+
+.cn-app-chip.active {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: rgba(52, 211, 153, 0.65);
+  color: #6ee7b7;
 }
 
 .reality-preset-box {
@@ -3071,9 +3225,15 @@ const handleRevokeDelete = async (nodeId) => {
   border: 1px solid rgba(16, 185, 129, 0.32);
 }
 
-.pill-allow-cn {
+.pill-partial-cn {
   background: rgba(245, 158, 11, 0.15);
   color: #fbbf24;
   border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.pill-allow-cn {
+  background: rgba(56, 189, 248, 0.12);
+  color: #7dd3fc;
+  border: 1px solid rgba(56, 189, 248, 0.28);
 }
 </style>

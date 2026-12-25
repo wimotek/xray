@@ -27,6 +27,11 @@ type SQLStore interface {
 	KVCleanupExpired(now float64) (int64, error)
 }
 
+type memEntry struct {
+	val string
+	exp time.Time
+}
+
 type Engine struct {
 	mu          sync.Mutex
 	store       SQLStore
@@ -40,6 +45,15 @@ type Engine struct {
 	fallbackCount int64
 	redisHits     int64
 	sqlHits       int64
+	memHits       int64
+
+	memMu  sync.RWMutex
+	memMap map[string]memEntry
+
+	redisMu      sync.Mutex
+	redisConn    net.Conn
+	redisReader  *bufio.Reader
+	redisConnURL string
 }
 
 var (
@@ -71,6 +85,7 @@ func (e *Engine) SetStore(store SQLStore) {
 }
 
 func (e *Engine) ResetClient() {
+	e.closeRedisPool()
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.cooldownUntil = time.Time{}
@@ -118,9 +133,155 @@ func (e *Engine) tripCooldown(err error) {
 	e.fallbackCount++
 }
 
+func (e *Engine) memGet(key string) (string, bool) {
+	now := time.Now()
+	e.memMu.RLock()
+	ent, ok := e.memMap[key]
+	e.memMu.RUnlock()
+	if !ok {
+		return "", false
+	}
+	if now.After(ent.exp) {
+		e.memMu.Lock()
+		delete(e.memMap, key)
+		e.memMu.Unlock()
+		return "", false
+	}
+	return ent.val, true
+}
+
+func (e *Engine) memSet(key, val string, ttl int) {
+	if ttl <= 0 {
+		ttl = 60
+	}
+	now := time.Now()
+	e.memMu.Lock()
+	if e.memMap == nil {
+		e.memMap = make(map[string]memEntry, 256)
+	}
+	if len(e.memMap) > 4096 {
+		for k, v := range e.memMap {
+			if now.After(v.exp) {
+				delete(e.memMap, k)
+			}
+		}
+	}
+	e.memMap[key] = memEntry{val: val, exp: now.Add(time.Duration(ttl) * time.Second)}
+	e.memMu.Unlock()
+}
+
+func (e *Engine) memDel(keys ...string) {
+	e.memMu.Lock()
+	if e.memMap != nil {
+		for _, k := range keys {
+			delete(e.memMap, k)
+		}
+	}
+	e.memMu.Unlock()
+}
+
+func (e *Engine) memDelPrefix(prefix string) int64 {
+	var n int64
+	e.memMu.Lock()
+	if e.memMap != nil {
+		for k := range e.memMap {
+			if strings.HasPrefix(k, prefix) {
+				delete(e.memMap, k)
+				n++
+			}
+		}
+	}
+	e.memMu.Unlock()
+	return n
+}
+
+func (e *Engine) memIncr(key string, ttl int) int64 {
+	if ttl <= 0 {
+		ttl = 60
+	}
+	now := time.Now()
+	e.memMu.Lock()
+	defer e.memMu.Unlock()
+	if e.memMap == nil {
+		e.memMap = make(map[string]memEntry, 256)
+	}
+	if len(e.memMap) > 4096 {
+		for k, v := range e.memMap {
+			if now.After(v.exp) {
+				delete(e.memMap, k)
+			}
+		}
+	}
+	if ent, ok := e.memMap[key]; ok && now.Before(ent.exp) {
+		n, _ := strconv.ParseInt(ent.val, 10, 64)
+		n++
+		e.memMap[key] = memEntry{val: strconv.FormatInt(n, 10), exp: ent.exp}
+		return n
+	}
+	e.memMap[key] = memEntry{val: "1", exp: now.Add(time.Duration(ttl) * time.Second)}
+	return 1
+}
+
+func (e *Engine) closeRedisPool() {
+	e.redisMu.Lock()
+	if e.redisConn != nil {
+		_ = e.redisConn.Close()
+		e.redisConn = nil
+		e.redisReader = nil
+		e.redisConnURL = ""
+	}
+	e.redisMu.Unlock()
+}
+
+func (e *Engine) pooledRedisDo(rawURL string, timeout time.Duration, args ...string) (string, bool, error) {
+	e.redisMu.Lock()
+	defer e.redisMu.Unlock()
+	for attempt := 0; attempt < 2; attempt++ {
+		if e.redisConn == nil || e.redisConnURL != rawURL {
+			if e.redisConn != nil {
+				_ = e.redisConn.Close()
+				e.redisConn = nil
+				e.redisReader = nil
+				e.redisConnURL = ""
+			}
+			conn, r, err := dialRedis(rawURL, timeout)
+			if err != nil {
+				return "", false, err
+			}
+			e.redisConn = conn
+			e.redisReader = r
+			e.redisConnURL = rawURL
+		}
+		_ = e.redisConn.SetDeadline(time.Now().Add(timeout))
+		if err := writeRESP(e.redisConn, args...); err != nil {
+			_ = e.redisConn.Close()
+			e.redisConn = nil
+			e.redisReader = nil
+			e.redisConnURL = ""
+			if attempt == 0 {
+				continue
+			}
+			return "", false, err
+		}
+		val, found, err := readRESP(e.redisReader)
+		if err != nil {
+			_ = e.redisConn.Close()
+			e.redisConn = nil
+			e.redisReader = nil
+			e.redisConnURL = ""
+			if attempt == 0 {
+				continue
+			}
+			return "", false, err
+		}
+		return val, found, nil
+	}
+	return "", false, errors.New("redis pooled request failed")
+}
+
 func (e *Engine) Get(key string) (string, bool) {
 	if rurl, prefix, timeout, ok := e.redisActive(); ok {
-		res, found, err := redisDo(rurl, timeout, "GET", prefix+key)
+		res, found, err := e.pooledRedisDo(rurl, timeout, "GET", prefix+key)
 		if err == nil {
 			if found {
 				e.mu.Lock()
@@ -132,11 +293,21 @@ func (e *Engine) Get(key string) (string, bool) {
 		}
 		e.tripCooldown(err)
 	}
+	if val, ok := e.memGet(key); ok {
+		e.mu.Lock()
+		e.memHits++
+		e.mu.Unlock()
+		return val, true
+	}
+	if strings.HasPrefix(key, "rl:") {
+		return "", false
+	}
 	if e.store == nil {
 		return "", false
 	}
 	val, ok := e.store.KVGet(key, float64(time.Now().UnixNano())/1e9)
 	if ok {
+		e.memSet(key, val, 30)
 		e.mu.Lock()
 		e.sqlHits++
 		e.mu.Unlock()
@@ -148,14 +319,19 @@ func (e *Engine) Set(key, val string, ttl int) error {
 	if ttl <= 0 {
 		ttl = 60
 	}
+	memTTL := ttl
+	if memTTL > 60 {
+		memTTL = 60
+	}
+	e.memSet(key, val, memTTL)
 	if rurl, prefix, timeout, ok := e.redisActive(); ok {
-		_, _, err := redisDo(rurl, timeout, "SET", prefix+key, val, "EX", strconv.Itoa(ttl))
+		_, _, err := e.pooledRedisDo(rurl, timeout, "SET", prefix+key, val, "EX", strconv.Itoa(ttl))
 		if err == nil {
 			return nil
 		}
 		e.tripCooldown(err)
 	}
-	if e.store == nil {
+	if strings.HasPrefix(key, "rl:") || e.store == nil {
 		return nil
 	}
 	return e.store.KVSet(key, val, float64(time.Now().UnixNano())/1e9+float64(ttl))
@@ -178,8 +354,9 @@ func (e *Engine) SetJSON(key string, val any, ttl int) error {
 }
 
 func (e *Engine) PopJSON(key string, dst any) bool {
+	e.memDel(key)
 	if rurl, prefix, timeout, ok := e.redisActive(); ok {
-		raw, found, err := redisDo(rurl, timeout, "GETDEL", prefix+key)
+		raw, found, err := e.pooledRedisDo(rurl, timeout, "GETDEL", prefix+key)
 		if err == nil {
 			if !found || raw == "" {
 				return false
@@ -187,10 +364,10 @@ func (e *Engine) PopJSON(key string, dst any) bool {
 			return json.Unmarshal([]byte(raw), dst) == nil
 		}
 		// Fallback GET+DEL for Redis < 6.2
-		raw, found, err2 := redisDo(rurl, timeout, "GET", prefix+key)
+		raw, found, err2 := e.pooledRedisDo(rurl, timeout, "GET", prefix+key)
 		if err2 == nil {
 			if found {
-				_, _, _ = redisDo(rurl, timeout, "DEL", prefix+key)
+				_, _, _ = e.pooledRedisDo(rurl, timeout, "DEL", prefix+key)
 				return json.Unmarshal([]byte(raw), dst) == nil
 			}
 			return false
@@ -211,13 +388,14 @@ func (e *Engine) Delete(keys ...string) {
 	if len(keys) == 0 {
 		return
 	}
+	e.memDel(keys...)
 	if rurl, prefix, timeout, ok := e.redisActive(); ok {
 		args := make([]string, 0, len(keys)+1)
 		args = append(args, "DEL")
 		for _, k := range keys {
 			args = append(args, prefix+k)
 		}
-		if _, _, err := redisDo(rurl, timeout, args...); err != nil {
+		if _, _, err := e.pooledRedisDo(rurl, timeout, args...); err != nil {
 			e.tripCooldown(err)
 		}
 	}
@@ -227,7 +405,7 @@ func (e *Engine) Delete(keys ...string) {
 }
 
 func (e *Engine) DeletePrefix(prefix string) int64 {
-	var deleted int64
+	deleted := e.memDelPrefix(prefix)
 	if rurl, keyPrefix, timeout, ok := e.redisActive(); ok {
 		n, err := redisDeleteByPattern(rurl, timeout, keyPrefix+prefix+"*")
 		if err == nil {
@@ -249,11 +427,11 @@ func (e *Engine) IncrWithTTL(key string, ttl int) int64 {
 		ttl = 60
 	}
 	if rurl, prefix, timeout, ok := e.redisActive(); ok {
-		val, found, err := redisDo(rurl, timeout, "INCR", prefix+key)
+		val, found, err := e.pooledRedisDo(rurl, timeout, "INCR", prefix+key)
 		if err == nil && found {
 			n, _ := strconv.ParseInt(val, 10, 64)
 			if n == 1 {
-				_, _, _ = redisDo(rurl, timeout, "EXPIRE", prefix+key, strconv.Itoa(ttl))
+				_, _, _ = e.pooledRedisDo(rurl, timeout, "EXPIRE", prefix+key, strconv.Itoa(ttl))
 			}
 			return n
 		}
@@ -261,12 +439,12 @@ func (e *Engine) IncrWithTTL(key string, ttl int) int64 {
 			e.tripCooldown(err)
 		}
 	}
-	if e.store == nil {
-		return 1
+	if strings.HasPrefix(key, "rl:") || e.store == nil {
+		return e.memIncr(key, ttl)
 	}
 	n, err := e.store.KVIncrWithTTL(key, ttl, float64(time.Now().UnixNano())/1e9)
 	if err != nil {
-		return 1
+		return e.memIncr(key, ttl)
 	}
 	return n
 }
@@ -327,7 +505,7 @@ func (e *Engine) DetailedStatus() map[string]any {
 	latencyMs := 0.0
 	if rurl != "" && !inCooldown {
 		t0 := time.Now()
-		if _, _, err := redisDo(rurl, timeout, "PING"); err == nil {
+		if _, _, err := e.pooledRedisDo(rurl, timeout, "PING"); err == nil {
 			redisOK = true
 			backend = "redis"
 			latencyMs = float64(time.Since(t0).Microseconds()) / 1000.0

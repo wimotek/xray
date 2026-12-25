@@ -87,7 +87,7 @@ func parseCoreAndHy2(data map[string]any) (coreType string, hy2Enabled, hy2Port 
 	return
 }
 
-func buildNodeConfigPayload(netMode string, port int, dest string, snis []string, sid, coreType string, hy2Enabled, hy2Port int, hy2SNI string, hy2Insecure int, hy2Mport string, blockCN int) map[string]any {
+func buildNodeConfigPayload(netMode string, port int, dest string, snis []string, sid, coreType string, hy2Enabled, hy2Port int, hy2SNI string, hy2Insecure int, hy2Mport string, blockCN int, cnBlockApps, cnBlockDomains string) map[string]any {
 	if coreType == "" {
 		coreType = "xray"
 	}
@@ -96,19 +96,21 @@ func buildNodeConfigPayload(netMode string, port int, dest string, snis []string
 		primarySNI = snis[0]
 	}
 	return map[string]any{
-		"net_mode":     netMode,
-		"core_type":    coreType,
-		"port":         port,
-		"dest":         dest,
-		"sni":          primarySNI,
-		"server_names": snis,
-		"sid":          sid,
-		"hy2_enabled":  hy2Enabled != 0,
-		"hy2_port":     hy2Port,
-		"hy2_sni":      strings.TrimSpace(hy2SNI),
-		"hy2_insecure": hy2Insecure != 0,
-		"hy2_mport":    common.NormalizeHy2Mport(hy2Mport),
-		"block_cn":     blockCN != 0,
+		"net_mode":         netMode,
+		"core_type":        coreType,
+		"port":             port,
+		"dest":             dest,
+		"sni":              primarySNI,
+		"server_names":     snis,
+		"sid":              sid,
+		"hy2_enabled":      hy2Enabled != 0,
+		"hy2_port":         hy2Port,
+		"hy2_sni":          strings.TrimSpace(hy2SNI),
+		"hy2_insecure":     hy2Insecure != 0,
+		"hy2_mport":        common.NormalizeHy2Mport(hy2Mport),
+		"block_cn":         blockCN != 0,
+		"cn_block_apps":    common.NormalizeCNBlockApps(cnBlockApps),
+		"cn_block_domains": common.NormalizeCNBlockDomains(cnBlockDomains),
 	}
 }
 
@@ -161,10 +163,12 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 
 	agentHealthJSON, agentHealthMap := serializeAgentHealth(data["health"])
 	repCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Pin, repHy2Mport := parseCoreAndHy2(data)
-	repBlockCN := 1
-	if _, ok := data["block_cn"]; ok && !boolField(data, "block_cn", true) {
-		repBlockCN = 0
+	repBlockCN := 0
+	if _, ok := data["block_cn"]; ok && boolField(data, "block_cn", false) {
+		repBlockCN = 1
 	}
+	repCNBlockApps := common.NormalizeCNBlockApps(strField(data, "cn_block_apps"))
+	repCNBlockDomains := common.NormalizeCNBlockDomains(strField(data, "cn_block_domains"))
 	effectiveCore := orDef(repCore, "xray")
 
 	sniSrc := rawServerNames
@@ -315,12 +319,14 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 			_, _ = d.Exec(`UPDATE nodes SET node_id=?, node_key=?, pbk=?, sid=?, status=?, is_approved=?,
 				last_heartbeat=?, last_heartbeat_ts=?, agent_health=?, dest=?, sni=?, server_names=?,
 				node_public_key=?, key_lock_status=?, last_challenge_nonce=?, net_mode=?, tunnel_uuid=?, tunnel_status=?,
-				core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=?, hy2_mport=?, block_cn=?
+				core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=?, hy2_mport=?, block_cn=?,
+				cn_block_apps=?, cn_block_domains=?
 				WHERE id=?`,
 				nodeID, assignedKey, pbk, sid, status, isApproved,
 				nowStr, nowTS, ahVal, assignedDest, assignedSNI, assignedSNIStr,
 				nodePubKey, keyLock, nextNonce, netMode, tunnelUUID, tunnelStatus,
 				effectiveCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Pin, repHy2Mport, repBlockCN,
+				repCNBlockApps, repCNBlockDomains,
 				existingByAddr.ID)
 		} else {
 			if isPlaceholder {
@@ -329,12 +335,12 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 			_, _ = d.Exec(`INSERT INTO nodes (node_id, node_key, pending_key, name, ip, port, dest, sni, server_names, pbk, sid,
 				status, last_heartbeat, last_heartbeat_ts, agent_health, allow_all, allowed_groups, allowed_users,
 				is_approved, node_public_key, key_lock_status, last_challenge_nonce, net_mode, tunnel_uuid, tunnel_status,
-				core_type, hy2_enabled, hy2_port, hy2_sni, hy2_insecure, hy2_cert_sha256, hy2_mport, block_cn)
-				VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+				core_type, hy2_enabled, hy2_port, hy2_sni, hy2_insecure, hy2_cert_sha256, hy2_mport, block_cn, cn_block_apps, cn_block_domains)
+				VALUES (?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, '', '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				nodeID, assignedKey, "节点-"+nodeIP, nodeIP, nodePort, assignedDest, assignedSNI, assignedSNIStr, pbk, sid,
 				status, nowStr, nowTS, agentHealthJSON,
 				isApproved, nodePubKey, keyLock, nextNonce, netMode, tunnelUUID, tunnelStatus,
-				effectiveCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Pin, repHy2Mport, repBlockCN)
+				effectiveCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Pin, repHy2Mport, repBlockCN, repCNBlockApps, repCNBlockDomains)
 		}
 
 		lvl, evt := "success", "NODE_TOFU_APPROVED"
@@ -354,7 +360,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 			"network_mode":      det.NetworkMode,
 			"network_detection": det,
 			"challenge_nonce":   nextNonce,
-			"node_config":       buildNodeConfigPayload(netMode, nodePort, assignedDest, assignedSNIs, sid, effectiveCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Mport, repBlockCN),
+			"node_config":       buildNodeConfigPayload(netMode, nodePort, assignedDest, assignedSNIs, sid, effectiveCore, repHy2En, repHy2Port, repHy2SNI, repHy2Ins, repHy2Mport, repBlockCN, repCNBlockApps, repCNBlockDomains),
 		}
 		if netMode == "reverse_wss" {
 			resp["tunnel_config"] = buildTunnelConfig(r, nodeID, tunnelUUID)
@@ -428,10 +434,13 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		if core == "" {
 			core = "xray"
 		}
-		hy2En, hy2Port, hy2SNI, hy2Ins, hy2Pin := existingNode.Hy2Enabled, existingNode.Hy2Port, existingNode.Hy2SNI, existingNode.Hy2Insecure, existingNode.Hy2CertSHA256
+		hy2En, hy2Port, hy2SNI, hy2Ins, hy2Pin, hy2Mport := existingNode.Hy2Enabled, existingNode.Hy2Port, existingNode.Hy2SNI, existingNode.Hy2Insecure, existingNode.Hy2CertSHA256, existingNode.Hy2Mport
 		if core == "xray" || core == "singbox" {
-			if hy2Port == 0 && repHy2Port > 0 {
+			if repHy2Port > 0 {
 				hy2En, hy2Port, hy2SNI, hy2Ins = repHy2En, repHy2Port, repHy2SNI, repHy2Ins
+			}
+			if repHy2Mport != "" {
+				hy2Mport = repHy2Mport
 			}
 			if repHy2Pin != "" {
 				hy2Pin = repHy2Pin
@@ -444,16 +453,17 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		_, _ = d.Exec(`UPDATE nodes SET node_key=?, pending_key='', ip=?, port=?, pbk=?, sid=?, net_mode=?,
 			tunnel_status=?, status=1, is_approved=1, last_heartbeat=?, last_heartbeat_ts=?, last_probe='',
 			agent_health=?, last_challenge_nonce=?, node_public_key=?, key_lock_status=?,
-			core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=? WHERE node_id=?`,
+			core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=?, hy2_mport=? WHERE node_id=?`,
 			finalKey, finalIP, nodePort, pbk, finalSID, resyncMode,
 			tStatus, nowStr, nowTS, ahVal, nextNonce, finalPub, finalLock,
-			core, hy2En, hy2Port, hy2SNI, hy2Ins, hy2Pin, nodeID)
+			core, hy2En, hy2Port, hy2SNI, hy2Ins, hy2Pin, hy2Mport, nodeID)
 		store.InvalidateNodesCache()
 		existingNode.CoreType = core
 		existingNode.Hy2Enabled = hy2En
 		existingNode.Hy2Port = hy2Port
 		existingNode.Hy2SNI = hy2SNI
 		existingNode.Hy2Insecure = hy2Ins
+		existingNode.Hy2Mport = hy2Mport
 		rSNIs := common.GetNodeSNIs(existingNode)
 		rDest := existingNode.Dest
 		if rDest == "" {
@@ -468,7 +478,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 			"net_mode":          resyncMode,
 			"network_mode":      det.NetworkMode,
 			"network_detection": det,
-			"node_config":       buildNodeConfigPayload(resyncMode, nodePort, rDest, rSNIs, finalSID, core, hy2En, hy2Port, hy2SNI, hy2Ins, existingNode.Hy2Mport, existingNode.BlockCN),
+			"node_config":       buildNodeConfigPayload(resyncMode, nodePort, rDest, rSNIs, finalSID, core, hy2En, hy2Port, hy2SNI, hy2Ins, hy2Mport, existingNode.BlockCN, existingNode.CNBlockApps, existingNode.CNBlockDomains),
 		}
 		if clientKey != finalKey {
 			resp["tofu_assigned_key"] = finalKey
@@ -494,6 +504,9 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 				n.Hy2Port = repHy2Port
 				n.Hy2SNI = repHy2SNI
 				n.Hy2Insecure = repHy2Ins
+			}
+			if n.Hy2Mport == "" && repHy2Mport != "" {
+				n.Hy2Mport = repHy2Mport
 			}
 			if repHy2Pin != "" && n.Hy2CertSHA256 != repHy2Pin {
 				n.Hy2CertSHA256 = repHy2Pin
@@ -552,10 +565,10 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		maybeClearProbe(&n)
 		_, _ = d.Exec(`UPDATE nodes SET node_key=?, pending_key='', ip=?, pbk=?, sid=?, status=1, last_heartbeat=?, last_heartbeat_ts=?,
 			agent_health=?, tunnel_status=?, last_probe=?, last_challenge_nonce=?,
-			core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=? WHERE node_id=?`,
+			core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=?, hy2_mport=? WHERE node_id=?`,
 			newKey, n.IP, n.PBK, n.SID, nowStr, nowTS,
 			n.AgentHealth, n.TunnelStatus, n.LastProbe, nextNonce,
-			n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, nodeID)
+			n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport, nodeID)
 		store.InvalidateNodesCache()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"code":            200,
@@ -584,7 +597,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	prevProbe := n.LastProbe
 	prevStatus := n.Status
 	prevCore := n.CoreType
-	prevHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256)
+	prevHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
 
 	if n.IP == "" {
 		n.IP = saveIP
@@ -630,13 +643,13 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	_, _ = d.Exec(`UPDATE nodes SET ip=?, port=?, pbk=?, sid=?, dest=?, sni=?, server_names=?, status=1,
 		last_heartbeat=?, last_heartbeat_ts=?, agent_health=?, tunnel_status=?, last_probe=?,
 		last_challenge_nonce=?, key_lock_status=?, node_public_key=?,
-		core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=? WHERE node_id=?`,
+		core_type=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_cert_sha256=?, hy2_mport=? WHERE node_id=?`,
 		n.IP, n.Port, n.PBK, n.SID, n.Dest, n.SNI, n.ServerNames,
 		nowStr, nowTS, n.AgentHealth, n.TunnelStatus, n.LastProbe,
 		nextNonce, lockStatus, savePub,
-		n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, nodeID)
+		n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport, nodeID)
 
-	curHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256)
+	curHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
 	if prevHB <= 0 || (nowTS-prevHB) >= 90 || prevStatus != 1 || n.AgentHealth != prevHealth ||
 		n.TunnelStatus != prevTunnel || n.LastProbe != prevProbe || n.CoreType != prevCore || curHy2Sig != prevHy2Sig {
 		store.InvalidateNodesCache()
@@ -653,7 +666,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		"challenge_nonce": nextNonce,
 		"key_lock_status": lockStatus,
 		"net_mode":        orDef(n.NetMode, "direct"),
-		"node_config":     buildNodeConfigPayload(orDef(n.NetMode, "direct"), n.Port, cleanDest, snisOut, n.SID, n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2Mport, n.BlockCN),
+		"node_config":     buildNodeConfigPayload(orDef(n.NetMode, "direct"), n.Port, cleanDest, snisOut, n.SID, n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2Mport, n.BlockCN, n.CNBlockApps, n.CNBlockDomains),
 	}
 	if n.NetMode == "reverse_wss" {
 		resp["tunnel_config"] = buildTunnelConfig(r, nodeID, n.TunnelUUID)
@@ -684,7 +697,7 @@ func (s *Server) handleNodeSync(w http.ResponseWriter, r *http.Request) {
 	} else if !strings.Contains(cleanDest, ":") {
 		cleanDest += ":443"
 	}
-	nodeCfg := buildNodeConfigPayload(orDef(n.NetMode, "direct"), n.Port, cleanDest, snis, n.SID, n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2Mport, n.BlockCN)
+	nodeCfg := buildNodeConfigPayload(orDef(n.NetMode, "direct"), n.Port, cleanDest, snis, n.SID, n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2Mport, n.BlockCN, n.CNBlockApps, n.CNBlockDomains)
 	if n.IsApproved == 0 || n.Status == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 200, "node_config": nodeCfg, "users": []any{}})
 		return
