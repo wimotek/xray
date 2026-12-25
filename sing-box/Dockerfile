@@ -65,9 +65,9 @@ RUN set -ex && \
 
 RUN set -ex && \
     mkdir -p /out/usr/share/sing-box/rule-set && \
-    curl -fsSL https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geoip/cn.srs \
         -o /out/usr/share/sing-box/rule-set/geoip-cn.srs && \
-    curl -fsSL https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs \
+    curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/sing/geo/geosite/cn.srs \
         -o /out/usr/share/sing-box/rule-set/geosite-cn.srs && \
     chmod 644 /out/usr/share/sing-box/rule-set/*.srs
 

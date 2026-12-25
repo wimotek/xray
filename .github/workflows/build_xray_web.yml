@@ -52,8 +52,6 @@ jobs:
       build_time: ${{ steps.prep.outputs.build_time }}
       should_release: ${{ steps.prep.outputs.should_release }}
       has_dockerhub: ${{ steps.prep.outputs.has_dockerhub }}
-      dh_user: ${{ steps.prep.outputs.dh_user }}
-      owner_lc: ${{ steps.prep.outputs.owner_lc }}
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -77,16 +75,11 @@ jobs:
           # 1. Docker Hub 凭据探测
           if [ -n "${DH_USER}" ] && [ -n "${DH_TOKEN}" ]; then
             echo "has_dockerhub=true" >> "$GITHUB_OUTPUT"
-            echo "dh_user=$(echo "${DH_USER}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
             echo "Docker Hub credentials configured."
           else
             echo "has_dockerhub=false" >> "$GITHUB_OUTPUT"
-            echo "dh_user=" >> "$GITHUB_OUTPUT"
             echo "Docker Hub credentials missing, skipping Docker Hub push."
           fi
-
-          OWNER_LC=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
-          echo "owner_lc=${OWNER_LC}" >> "$GITHUB_OUTPUT"
 
           # 2. 自动计算 Hub 语义化版本号
           git fetch --tags --force >/dev/null 2>&1 || true
@@ -285,18 +278,21 @@ jobs:
       - name: Compute Image Tags
         id: tags
         env:
-          OWNER: ${{ needs.prepare.outputs.owner_lc }}
+          REPO_OWNER: ${{ github.repository_owner }}
           VER: ${{ needs.prepare.outputs.clean_version }}
           HAS_DH: ${{ needs.prepare.outputs.has_dockerhub }}
-          DH_USER: ${{ needs.prepare.outputs.dh_user }}
+          DH_USER_RAW: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           set -euo pipefail
+          OWNER=$(echo "${REPO_OWNER}" | tr '[:upper:]' '[:lower:]')
           TAG_LIST="ghcr.io/${OWNER}/${IMAGE_NAME}:web,ghcr.io/${OWNER}/${IMAGE_NAME}:web-latest"
           if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
             TAG_LIST="${TAG_LIST},ghcr.io/${OWNER}/${IMAGE_NAME}:web-${VER}"
           fi
 
+          DH_USER=""
           if [ "${HAS_DH}" = "true" ]; then
+            DH_USER=$(echo "${DH_USER_RAW}" | tr '[:upper:]' '[:lower:]')
             TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:web,${DH_USER}/${IMAGE_NAME}:web-latest"
             if [ -n "${VER}" ] && [ "${VER}" != "latest" ]; then
               TAG_LIST="${TAG_LIST},${DH_USER}/${IMAGE_NAME}:web-${VER}"
@@ -305,6 +301,7 @@ jobs:
 
           echo "Computed Tags: ${TAG_LIST}"
           echo "tags=${TAG_LIST}" >> "$GITHUB_OUTPUT"
+          echo "dh_user=${DH_USER}" >> "$GITHUB_OUTPUT"
 
       - name: Build and Push Multi-Arch Image
         uses: docker/build-push-action@v6
@@ -328,6 +325,6 @@ jobs:
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-          repository: ${{ needs.prepare.outputs.dh_user }}/${{ env.IMAGE_NAME }}
+          repository: ${{ steps.tags.outputs.dh_user }}/${{ env.IMAGE_NAME }}
           readme-filepath: ${{ env.WORKING_DIR }}/README.md
           short-description: "Wimotek Hub: Single Go Binary + Embedded Vue 3 Control Plane for Xray & Sing-box"
