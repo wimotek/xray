@@ -513,7 +513,7 @@ const submitSetup = async () => {
 .setup-header h2 {
   margin: 8px 0 6px 0;
   font-size: 20px;
-  color: #f8fafc;
+  color: var(--text-primary);
 }
 
 .setup-badge {
@@ -523,9 +523,9 @@ const submitSetup = async () => {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.8px;
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .step-nav {
@@ -541,9 +541,9 @@ const submitSetup = async () => {
   gap: 8px;
   padding: 10px 14px;
   border-radius: 8px;
-  background: #0b1120;
-  border: 1px solid #1e293b;
-  color: #64748b;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-muted);
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
@@ -551,14 +551,14 @@ const submitSetup = async () => {
 }
 
 .step-pill.active {
-  border-color: #38bdf8;
-  color: #f8fafc;
-  background: rgba(14, 165, 233, 0.12);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: var(--accent-soft);
 }
 
 .step-pill.done {
   border-color: rgba(16, 185, 129, 0.45);
-  color: #34d399;
+  color: var(--badge-ready-fg);
 }
 
 .step-num {
@@ -569,7 +569,7 @@ const submitSetup = async () => {
   align-items: center;
   justify-content: center;
   font-size: 12px;
-  background: rgba(148, 163, 184, 0.15);
+  background: var(--border-subtle);
 }
 
 .step-pill.active .step-num {
@@ -578,8 +578,8 @@ const submitSetup = async () => {
 }
 
 .step-pill.done .step-num {
-  background: rgba(16, 185, 129, 0.25);
-  color: #34d399;
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
 }
 
 .engine-grid {
@@ -592,8 +592,8 @@ const submitSetup = async () => {
   display: block;
   padding: 14px;
   border-radius: 8px;
-  border: 1px solid #1e293b;
-  background: #0f172a;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -603,21 +603,20 @@ const submitSetup = async () => {
 }
 
 .engine-card.selected {
-  border-color: #38bdf8;
-  background: rgba(14, 165, 233, 0.12);
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 
 .engine-title {
   font-size: 14px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--text-primary);
   margin-bottom: 4px;
 }
 
 .engine-desc {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   line-height: 1.5;
 }
 
@@ -626,9 +625,9 @@ const submitSetup = async () => {
 }
 
 .full-w {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 100% !important;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .test-bar {
@@ -645,11 +644,11 @@ const submitSetup = async () => {
 }
 
 .test-status.ok {
-  color: #34d399;
+  color: var(--badge-ready-fg);
 }
 
 .test-status.err {
-  color: #f87171;
+  color: var(--badge-used-fg);
 }
 
 .switch-row {
@@ -665,7 +664,7 @@ const submitSetup = async () => {
   align-items: center;
   margin-top: 22px;
   padding-top: 16px;
-  border-top: 1px solid #1e293b;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .footer-right {

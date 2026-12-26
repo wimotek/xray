@@ -1,13 +1,17 @@
 package db
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"database/sql"
+	"encoding/binary"
 	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -50,9 +54,81 @@ func Get() *Store {
 	return global
 }
 
+const (
+	pbkdf2Prefix = "pbkdf2_sha256"
+	pbkdf2Iter   = 100000
+	pbkdf2KeyLen = 32
+)
+
+func pbkdf2SHA256(password, salt []byte, iter, keyLen int) []byte {
+	hashLen := sha256.Size
+	numBlocks := (keyLen + hashLen - 1) / hashLen
+	dk := make([]byte, 0, numBlocks*hashLen)
+	var buf [4]byte
+	for block := 1; block <= numBlocks; block++ {
+		binary.BigEndian.PutUint32(buf[:], uint32(block))
+		prf := hmac.New(sha256.New, password)
+		_, _ = prf.Write(salt)
+		_, _ = prf.Write(buf[:])
+		u := prf.Sum(nil)
+		t := make([]byte, len(u))
+		copy(t, u)
+		for i := 2; i <= iter; i++ {
+			prf.Reset()
+			_, _ = prf.Write(u)
+			u = prf.Sum(u[:0])
+			for j := range t {
+				t[j] ^= u[j]
+			}
+		}
+		dk = append(dk, t...)
+	}
+	return dk[:keyLen]
+}
+
+// HashPwd derives a salted PBKDF2-HMAC-SHA256 password hash using pure Go stdlib.
 func HashPwd(pwd string) string {
-	sum := sha256.Sum256([]byte(pwd))
-	return hex.EncodeToString(sum[:])
+	salt := make([]byte, 16)
+	_, _ = rand.Read(salt)
+	dk := pbkdf2SHA256([]byte(pwd), salt, pbkdf2Iter, pbkdf2KeyLen)
+	return fmt.Sprintf("%s$%d$%s$%s", pbkdf2Prefix, pbkdf2Iter, hex.EncodeToString(salt), hex.EncodeToString(dk))
+}
+
+// VerifyPwd checks a plaintext password against a PBKDF2-HMAC-SHA256 or legacy SHA-256 hash.
+// needsUpgrade is true when the password matches a legacy or lower-iteration hash and should be re-hashed in storage.
+func VerifyPwd(pwd, storedHash string) (ok bool, needsUpgrade bool) {
+	storedHash = strings.TrimSpace(storedHash)
+	if pwd == "" || storedHash == "" {
+		return false, false
+	}
+	if strings.HasPrefix(storedHash, pbkdf2Prefix+"$") {
+		parts := strings.Split(storedHash, "$")
+		if len(parts) != 4 {
+			return false, false
+		}
+		iter, err := strconv.Atoi(parts[1])
+		if err != nil || iter < 1000 || iter > 2000000 {
+			return false, false
+		}
+		salt, err1 := hex.DecodeString(parts[2])
+		wantDK, err2 := hex.DecodeString(parts[3])
+		if err1 != nil || err2 != nil || len(salt) == 0 || len(wantDK) == 0 {
+			return false, false
+		}
+		gotDK := pbkdf2SHA256([]byte(pwd), salt, iter, len(wantDK))
+		if subtle.ConstantTimeCompare(gotDK, wantDK) == 1 {
+			return true, iter < pbkdf2Iter
+		}
+		return false, false
+	}
+	if len(storedHash) == 64 {
+		sum := sha256.Sum256([]byte(pwd))
+		legacyHex := hex.EncodeToString(sum[:])
+		if subtle.ConstantTimeCompare([]byte(strings.ToLower(storedHash)), []byte(legacyHex)) == 1 {
+			return true, true
+		}
+	}
+	return false, false
 }
 
 func RandHex(nBytes int) string {
@@ -129,7 +205,7 @@ func (s *Store) open() (*sql.DB, string, error) {
 	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
 		return nil, dialect, err
 	}
-	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)", dbPath)
+	dsn := fmt.Sprintf("file:%s?_pragma=busy_timeout(30000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=cache_size(-16000)&_pragma=temp_store(MEMORY)&_pragma=mmap_size(67108864)&_pragma=foreign_keys(ON)", dbPath)
 	d, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, dialect, err
@@ -467,7 +543,42 @@ func (s *Store) createSchema() error {
 		}
 	}
 	s.ensureLegacyColumns()
+	s.ensureIndexes()
 	return nil
+}
+
+func (s *Store) ensureIndexes() {
+	d := s.DB()
+	if d == nil {
+		return
+	}
+	if s.Dialect() == "mysql" {
+		mysqlIdxs := []string{
+			"CREATE INDEX idx_users_uuid ON users(uuid)",
+			"CREATE INDEX idx_users_status_verified ON users(status, is_verified)",
+			"CREATE INDEX idx_users_referral_code ON users(referral_code)",
+			"CREATE INDEX idx_cards_used_created ON cards(is_used, created_at)",
+			"CREATE INDEX idx_audit_logs_created ON audit_logs(created_at)",
+			"CREATE INDEX idx_notify_logs_user_type ON notify_logs(username, warn_type)",
+			"CREATE INDEX idx_kv_cache_expire ON kv_cache(expire_at)",
+		}
+		for _, stmt := range mysqlIdxs {
+			_, _ = d.Exec(stmt)
+		}
+		return
+	}
+	sqliteIdxs := []string{
+		"CREATE INDEX IF NOT EXISTS idx_users_uuid ON users(uuid)",
+		"CREATE INDEX IF NOT EXISTS idx_users_status_verified ON users(status, is_verified)",
+		"CREATE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code)",
+		"CREATE INDEX IF NOT EXISTS idx_cards_used_created ON cards(is_used, created_at)",
+		"CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)",
+		"CREATE INDEX IF NOT EXISTS idx_notify_logs_user_type ON notify_logs(username, warn_type)",
+		"CREATE INDEX IF NOT EXISTS idx_kv_cache_expire ON kv_cache(expire_at)",
+	}
+	for _, stmt := range sqliteIdxs {
+		_, _ = d.Exec(stmt)
+	}
 }
 
 func (s *Store) ensureLegacyColumns() {

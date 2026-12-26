@@ -164,6 +164,32 @@ func (s *Service) VerifyToken(token, _, nodeUUID string) *JoinTokenClaims {
 	return &JoinTokenClaims{NodeGroup: "default", NodeUUID: nodeUUID, Exp: exp, JTI: jti}
 }
 
+func resolveSafeDialHost(clean string, allowNonPublic bool) (string, string) {
+	if ip := net.ParseIP(clean); ip != nil {
+		if !allowNonPublic && !IsPublicIP(ip.String()) {
+			return "", "non-public ip skipped"
+		}
+		return ip.String(), ""
+	}
+	addrs, err := net.LookupIP(clean)
+	if err != nil || len(addrs) == 0 {
+		return "", "dns lookup failed"
+	}
+	var chosen net.IP
+	for _, a := range addrs {
+		if !allowNonPublic && !IsPublicIP(a.String()) {
+			return "", "hostname resolved to non-public ip"
+		}
+		if chosen == nil || (chosen.To4() == nil && a.To4() != nil) {
+			chosen = a
+		}
+	}
+	if chosen == nil {
+		return "", "no valid resolved address"
+	}
+	return chosen.String(), ""
+}
+
 func probeTCP(host string, port int, timeout time.Duration, allowNonPublic bool) *EndpointResult {
 	clean := strings.Trim(strings.TrimSpace(host), "[]")
 	res := &EndpointResult{Host: clean, Port: port}
@@ -171,12 +197,13 @@ func probeTCP(host string, port int, timeout time.Duration, allowNonPublic bool)
 		res.Error = "invalid endpoint"
 		return res
 	}
-	if !allowNonPublic && net.ParseIP(clean) != nil && !IsPublicIP(clean) {
-		res.Error = "non-public ip skipped"
+	dialHost, errMsg := resolveSafeDialHost(clean, allowNonPublic)
+	if errMsg != "" {
+		res.Error = errMsg
 		return res
 	}
 	t0 := time.Now()
-	conn, err := net.DialTimeout("tcp", net.JoinHostPort(clean, strconv.Itoa(port)), timeout)
+	conn, err := net.DialTimeout("tcp", net.JoinHostPort(dialHost, strconv.Itoa(port)), timeout)
 	if err != nil {
 		res.Error = err.Error()
 		return res
@@ -343,20 +370,25 @@ func (s *Service) ProbeHostEndpoint(host string, port int) (bool, *float64, Dete
 
 func (s *Service) ProbeTLSHandshake(host string, port int, sni string) (bool, *float64, string) {
 	clean := strings.Trim(strings.TrimSpace(host), "[]")
-	if clean == "" || clean == "0.0.0.0" {
+	if clean == "" || clean == "0.0.0.0" || port <= 0 || port > 65535 {
 		return false, nil, "目标地址无效"
+	}
+	cfg := config.Get()
+	dialHost, errMsg := resolveSafeDialHost(clean, cfg.EdgeAllowNonPublic)
+	if errMsg != "" {
+		return false, nil, "目标地址被安全策略跳过 (" + errMsg + ")"
 	}
 	cleanSNI := strings.Split(strings.TrimSpace(sni), ":")[0]
 	if cleanSNI == "" {
 		cleanSNI = "www.microsoft.com"
 	}
-	timeout := time.Duration(config.Get().EdgeProbeTimeoutSec * float64(time.Second))
+	timeout := time.Duration(cfg.EdgeProbeTimeoutSec * float64(time.Second))
 	if timeout < 3*time.Second {
 		timeout = 3 * time.Second
 	}
 	t0 := time.Now()
 	dialer := &net.Dialer{Timeout: timeout}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(clean, strconv.Itoa(port)), &tls.Config{
+	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(dialHost, strconv.Itoa(port)), &tls.Config{
 		ServerName:         cleanSNI,
 		InsecureSkipVerify: true, // REALITY fallback probe checks handshake reachability; target SNI verification uses VerifyRealitySNITarget
 	})

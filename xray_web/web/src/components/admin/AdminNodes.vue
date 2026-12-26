@@ -8,7 +8,7 @@
       <div class="banner-left">
         <div class="token-title-row">
           <span class="shield-icon">🛡️</span>
-          <b style="color: #f8fafc; font-size: 13px;">集群引导令牌 (Cluster Token):</b>
+          <b style="color: var(--text-primary); font-size: 13px;">集群引导令牌 (Cluster Token):</b>
           <span class="cluster-token-code">{{ !nodesLoaded && !clusterInfo.cluster_token ? '加载中...' : maskedClusterToken }}</span>
           <button class="btn-banner-action" title="一键复制集群通信令牌" @click="copyText(clusterInfo.cluster_token, '集群通信令牌')">
             📋 复制令牌
@@ -128,11 +128,41 @@
           </span>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
-          <span style="font-size: 11px; color: #34d399; font-weight: 600;">🟢 自动轮询中 (每10秒更新)</span>
+          <span style="font-size: 11px; color: #34d399; font-weight: 600;">🟢 自动轮询中 (每30秒更新)</span>
           <button class="btn-sm btn-action" :disabled="pingingAll" @click="handlePingAllNodes">
             {{ pingingAll ? '⏳ 正在测活...' : '⚡ 立即检测全部节点心跳' }}
           </button>
         </div>
+      </div>
+
+      <!-- 节点快速搜索与多维筛选栏 -->
+      <div v-if="approvedNodes.length > 0" class="node-filter-bar">
+        <input
+          v-model="nodeSearchQuery"
+          type="text"
+          class="cyber-input node-filter-search"
+          placeholder="🔍 搜索节点名称、IP、SNI 或 Node ID..."
+        />
+        <select v-model="nodeCoreFilter" class="cyber-select node-filter-select">
+          <option value="all">全部内核</option>
+          <option value="xray">💠 仅 Xray</option>
+          <option value="singbox">⚡ 仅 Sing-box</option>
+        </select>
+        <select v-model="nodeFeatureFilter" class="cyber-select node-filter-select">
+          <option value="all">全部状态</option>
+          <option value="online">🟢 在线正常</option>
+          <option value="offline">🔴 异常 / 离线</option>
+          <option value="hy2">🌀 已启用 Hy2</option>
+          <option value="cn_restricted">🚫 含回国限制</option>
+        </select>
+        <button
+          v-if="hasActiveNodeFilter"
+          type="button"
+          class="btn-sm btn-demote"
+          @click="resetNodeFilters"
+        >
+          重置筛选 ({{ filteredApprovedNodes.length }}/{{ approvedNodes.length }})
+        </button>
       </div>
 
       <div class="table-container">
@@ -149,9 +179,9 @@
             </tr>
           </thead>
           <tbody>
-            <tr v-for="node in approvedNodes" :key="node.id" :class="{ 'node-disabled-row': node.status === 0 }">
+            <tr v-for="node in filteredApprovedNodes" :key="node.id" :class="{ 'node-disabled-row': node.status === 0 }">
               <td>
-                <div style="font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <div style="font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
                   <span>{{ node.name }}</span>
                   <span v-if="node.core_type === 'singbox'" class="net-mode-pill pill-singbox" title="Sing-box 双协议内核 (VLESS-REALITY + Hysteria2)">
                     ⚡ Sing-box
@@ -276,6 +306,11 @@
                 暂无已准入的在线节点，请在上方复制部署命令并在海外服务器或内网主机启动节点。
               </td>
             </tr>
+            <tr v-else-if="filteredApprovedNodes.length === 0">
+              <td colspan="7" style="text-align: center; color: #94a3b8; padding: 24px;">
+                未找到符合筛选条件的节点，请调整关键词或点击「重置筛选」。
+              </td>
+            </tr>
           </tbody>
         </table>
       </div>
@@ -321,7 +356,7 @@
           <tbody>
             <tr v-for="node in pendingNodes" :key="node.id" class="node-quarantine-row">
               <td>
-                <div style="font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 6px;">
+                <div style="font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 6px;">
                   <span>{{ node.name }}</span>
                   <span v-if="node.core_type === 'singbox'" class="net-mode-pill pill-singbox">⚡ Sing-box</span>
                 </div>
@@ -472,7 +507,7 @@
         <div class="docker-minimal-section">
           <div class="docker-minimal-header">
             <div>
-              <h4 style="color: #f8fafc; margin: 0; display: flex; align-items: center; gap: 8px;">
+              <h4 style="color: var(--text-primary); margin: 0; display: flex; align-items: center; gap: 8px;">
                 <span style="color: #fbbf24;">⚡</span> Docker 极简最小命令秒级部署 ({{ deployCoreType === 'singbox' ? 'wimotek/sing-box' : 'ghcr.io/wimotek/xray' }})
               </h4>
               <p class="modal-tip" style="margin: 4px 0 0 0;">
@@ -857,9 +892,30 @@
               <input v-model.number="configForm.hy2_port" type="number" class="cyber-input modal-input" placeholder="443" />
             </div>
             <div class="form-item" style="flex: 1; margin-bottom: 0;">
-              <label>TLS SNI 域名</label>
-              <input v-model="configForm.hy2_sni" type="text" class="cyber-input modal-input" placeholder="www.bing.com" />
+              <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; gap: 6px; flex-wrap: wrap;">
+                <label style="margin: 0;">自定义 TLS SNI（可选）</label>
+                <button
+                  v-if="String(configForm.hy2_sni || '').trim()"
+                  type="button"
+                  class="btn-copy-tag"
+                  @click="configForm.hy2_sni = ''"
+                >
+                  恢复跟随 REALITY
+                </button>
+                <span v-else style="font-size: 11px; color: #34d399; font-family: var(--font-mono);">
+                  自动对齐: {{ primaryRealitySni }}
+                </span>
+              </div>
+              <input
+                v-model="configForm.hy2_sni"
+                type="text"
+                class="cyber-input modal-input"
+                :placeholder="`留空 = 自动对齐 REALITY (${primaryRealitySni})`"
+              />
             </div>
+          </div>
+          <div v-if="configForm.hy2_enabled" style="font-size: 11px; color: #94a3b8; margin-top: 6px; line-height: 1.45;">
+            留空即默认复用 REALITY 首选 SNI（节点自动生成自签证书并下发 <code>pinSHA256</code> 指纹固定）；仅当节点容器挂载自有域名的正规 CA 证书时填写对应节点域名。
           </div>
           <div v-if="configForm.hy2_enabled" style="margin-top: 10px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px;">
@@ -1023,6 +1079,47 @@ const clusterInfo = reactive({
 const approvedNodes = computed(() => localNodes.value.filter(n => n.is_approved === undefined || n.is_approved === 1))
 const pendingNodes = computed(() => localNodes.value.filter(n => n.is_approved === 0))
 
+const nodeSearchQuery = ref('')
+const nodeCoreFilter = ref('all')
+const nodeFeatureFilter = ref('all')
+
+const hasActiveNodeFilter = computed(() =>
+  Boolean(nodeSearchQuery.value.trim()) || nodeCoreFilter.value !== 'all' || nodeFeatureFilter.value !== 'all'
+)
+
+const resetNodeFilters = () => {
+  nodeSearchQuery.value = ''
+  nodeCoreFilter.value = 'all'
+  nodeFeatureFilter.value = 'all'
+}
+
+const filteredApprovedNodes = computed(() => {
+  const q = nodeSearchQuery.value.trim().toLowerCase()
+  return approvedNodes.value.filter((n) => {
+    if (nodeCoreFilter.value === 'singbox' && n.core_type !== 'singbox') return false
+    if (nodeCoreFilter.value === 'xray' && n.core_type === 'singbox') return false
+    if (nodeFeatureFilter.value === 'online') {
+      const hb = getHeartbeatInfo(n)
+      if (n.status === 0 || hb.isOffline || n.sub_eligible === false) return false
+    } else if (nodeFeatureFilter.value === 'offline') {
+      const hb = getHeartbeatInfo(n)
+      if (n.status !== 0 && !hb.isOffline && n.sub_eligible !== false) return false
+    } else if (nodeFeatureFilter.value === 'hy2') {
+      if (!(Number(n.hy2_enabled || 0) === 1 && Number(n.hy2_port || 0) > 0 && n.net_mode !== 'reverse_wss')) return false
+    } else if (nodeFeatureFilter.value === 'cn_restricted') {
+      const hasCnRestrict = Number(n.block_cn || 0) === 1 || Boolean(String(n.cn_block_apps || '').trim()) || Boolean(String(n.cn_block_domains || '').trim())
+      if (!hasCnRestrict) return false
+    }
+    if (!q) return true
+    return (
+      String(n.name || '').toLowerCase().includes(q) ||
+      String(n.ip || '').toLowerCase().includes(q) ||
+      String(n.sni || '').toLowerCase().includes(q) ||
+      String(n.node_id || '').toLowerCase().includes(q)
+    )
+  })
+})
+
 const showDeployModal = ref(false)
 const showConfigModal = ref(false)
 const showPermModal = ref(false)
@@ -1160,6 +1257,11 @@ const parseSniList = (raw) => {
   }
   return list
 }
+
+const primaryRealitySni = computed(() => {
+  const list = parseSniList(configForm.server_names)
+  return list[0] || 'www.microsoft.com'
+})
 
 const getPresetSnis = (preset) => {
   if (!preset) return []
@@ -1426,7 +1528,7 @@ const generatedDockerComposeYaml = computed(() => {
       '      - PORT=443',
       '      - HY2_ENABLED=true',
       '      - HY2_PORT=443',
-      '      - HY2_SNI=www.bing.com',
+      '      # - HY2_SNI= # 选填: 留空自动对齐 REALITY 首选 SNI（仅挂载自有 CA 证书时填写节点域名）',
       '      # - HY2_MPORT=20000-30000 # 选填: UDP 跳跃端口段(需配合宿主机 iptables/nftables 转发，Hub 后台也可随时修改)',
       '      # - BLOCK_CN=false # 默认允许回国流量 (设为 true 全局禁止，Hub 后台也可随时修改)',
       '      # - CN_BLOCK_APPS= # 选填: 精细禁用国内应用 (如 wechat,qq,alipay)',
@@ -1451,7 +1553,7 @@ const generatedDockerComposeYaml = computed(() => {
       '      - PORT=443 # 选填: 默认443',
       '      # - HY2_ENABLED=true # 默认关闭 (可在 Hub 后台一键开启 Xray 原生 Hysteria2 UDP)',
       '      # - HY2_PORT=443 # 选填: 默认跟随 PORT',
-      '      # - HY2_SNI=www.bing.com # 选填: Hysteria2 TLS SNI',
+      '      # - HY2_SNI= # 选填: 留空自动对齐 REALITY 首选 SNI（仅挂载自有 CA 证书时填写节点域名）',
       '      # - HY2_MPORT=20000-30000 # 选填: UDP 跳跃端口段(需配合宿主机 iptables/nftables 转发)',
       '      # - BLOCK_CN=false # 默认允许回国流量 (设为 true 全局禁止，Hub 后台也可精细禁用)',
       '      # - CN_BLOCK_APPS= # 选填: 精细禁用国内应用 (如 wechat,qq,alipay)',
@@ -1485,7 +1587,7 @@ const generatedDockerOneLiner = computed(() => {
       '  -e PORT=443 \\',
       '  -e HY2_ENABLED=true \\',
       '  -e HY2_PORT=443 \\',
-      '  -e HY2_SNI=www.bing.com \\',
+      '  # -e HY2_SNI= \\',
       '  # -e BLOCK_CN=false \\',
       '  # -e CN_BLOCK_APPS= \\',
       '  # -e DEST=www.amd.com:443 \\',
@@ -1504,7 +1606,7 @@ const generatedDockerOneLiner = computed(() => {
     '  -e PORT=443 \\',
     '  # -e HY2_ENABLED=true \\',
     '  # -e HY2_PORT=443 \\',
-    '  # -e HY2_SNI=www.bing.com \\',
+    '  # -e HY2_SNI= \\',
     '  # -e BLOCK_CN=false \\',
     '  # -e CN_BLOCK_APPS= \\',
     '  # -e DEST=www.amd.com:443 \\',
@@ -2028,13 +2130,30 @@ const openConfigModal = (node) => {
   configForm.cn_block_domains = node.cn_block_domains || ''
   configForm.hy2_enabled = Number(node.hy2_enabled || 0) === 1
   configForm.hy2_port = Number(node.hy2_port || 0) > 0 ? Number(node.hy2_port) : Number(node.port || 443)
-  configForm.hy2_sni = node.hy2_sni || 'www.bing.com'
+  configForm.hy2_sni = node.hy2_sni || ''
   configForm.hy2_mport = node.hy2_mport || ''
   configForm.hy2_insecure = node.hy2_insecure === undefined ? true : Number(node.hy2_insecure) !== 0
   showConfigModal.value = true
 }
 
 const submitNodeConfig = async () => {
+  const portNum = Number(configForm.port)
+  if (!Number.isInteger(portNum) || portNum < 1 || portNum > 65535) {
+    ElMessage.warning('节点 TCP 端口必须在 1~65535 之间')
+    return
+  }
+  if (configForm.hy2_enabled) {
+    const hy2PortNum = Number(configForm.hy2_port || portNum)
+    if (!Number.isInteger(hy2PortNum) || hy2PortNum < 1 || hy2PortNum > 65535) {
+      ElMessage.warning('Hysteria2 UDP 端口必须在 1~65535 之间')
+      return
+    }
+    const mport = String(configForm.hy2_mport || '').trim()
+    if (mport && !/^\d{1,5}(-\d{1,5})?(,\d{1,5}(-\d{1,5})?)*$/.test(mport)) {
+      ElMessage.warning('Hysteria2 跳跃端口格式无效，请填写如 20000-30000 或留空')
+      return
+    }
+  }
   const snis = parseSniList(configForm.server_names)
   if (!snis.length) {
     ElMessage.warning('请填写至少一个合法的 SNI 域名（多 SNI 用逗号分隔）')
@@ -2046,6 +2165,7 @@ const submitNodeConfig = async () => {
       admin_user: props.currentUser.username,
       admin_pwd: props.adminPassword,
       ...configForm,
+      hy2_sni: String(configForm.hy2_sni || '').trim(),
       cn_block_apps: configForm.cn_block_apps.join(','),
       cn_block_domains: String(configForm.cn_block_domains || '').trim(),
       sni: snis[0],
@@ -2274,19 +2394,19 @@ const handleRevokeDelete = async (nodeId) => {
   align-items: center;
   gap: 4px;
   padding: 3px 10px;
-  background: #1e293b;
-  border: 1px solid #334155;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
   border-radius: 4px;
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   transition: all 0.2s;
   user-select: none;
 }
 
 .switch-btn-text.active {
-  background: rgba(16, 185, 129, 0.2);
-  border-color: #10b981;
-  color: #34d399;
+  background: var(--badge-ready-bg);
+  border-color: var(--badge-ready-fg);
+  color: var(--badge-ready-fg);
   font-weight: 600;
 }
 
@@ -2444,26 +2564,26 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .input-readonly {
-  background: rgba(15, 23, 42, 0.7) !important;
-  border-color: rgba(71, 85, 105, 0.4) !important;
-  color: #94a3b8 !important;
-  cursor: not-allowed !important;
-  user-select: text !important;
+  background: var(--bg-subtle);
+  border-color: var(--border-subtle);
+  color: var(--text-muted);
+  cursor: not-allowed;
+  user-select: text;
 }
 
 .modal-readonly-hint {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
   margin-top: 4px;
 }
 
 .docker-minimal-section {
-  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9) 0%, rgba(11, 17, 32, 0.95) 100%);
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--bg-subtle);
+  border: 1px solid var(--accent-border);
   border-radius: 12px;
   padding: 20px;
   margin-bottom: 20px;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-card);
 }
 .docker-minimal-header {
   display: flex;
@@ -2474,14 +2594,14 @@ const handleRevokeDelete = async (nodeId) => {
   gap: 12px;
 }
 .docker-oneliner-code {
-  background: #020617;
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: var(--bg-code);
+  border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 14px 16px;
   font-family: var(--font-mono);
   font-size: 12px;
   line-height: 1.6;
-  color: #38bdf8;
+  color: var(--accent);
   white-space: pre-wrap;
   word-break: break-all;
   user-select: text;
@@ -2689,14 +2809,14 @@ const handleRevokeDelete = async (nodeId) => {
 
 .quarantine-desc {
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   margin: 8px 0 0 0;
   line-height: 1.6;
 }
 
 .deploy-tab-box {
-  background: #0b1120;
-  border: 1px solid #1e293b;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 18px;
   margin-top: 14px;
@@ -2706,6 +2826,38 @@ const handleRevokeDelete = async (nodeId) => {
 .node-quarantine-row {
   background: rgba(245, 158, 11, 0.05);
   border-left: 3px solid #f59e0b;
+}
+
+.node-filter-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0 6px 0;
+  padding: 10px 12px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+}
+.node-filter-search {
+  width: 70%;
+  min-width: 260px;
+  max-width: 380px;
+  padding: 6px 12px !important;
+  font-size: 12px !important;
+}
+.node-filter-select {
+  height: 32px;
+  padding: 4px 10px;
+  font-size: 12px;
+  max-width: 150px;
+}
+@media (max-width: 640px) {
+  .node-filter-search {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
 }
 
 .node-disabled-row {
@@ -2733,8 +2885,8 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .code-editor-box {
-  background: #090d16;
-  border: 1px solid #1e293b;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 12px;
   max-height: 280px;
@@ -2744,7 +2896,7 @@ const handleRevokeDelete = async (nodeId) => {
 .yaml-code-view {
   font-family: var(--font-mono);
   font-size: 12px;
-  color: #38bdf8;
+  color: var(--accent);
   margin: 0;
   white-space: pre;
 }
@@ -2827,52 +2979,52 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .permission-sub-box {
-  background: #090d16;
-  border: 1px solid #1e293b;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 12px;
   margin-top: 10px;
 }
 
 .pill-singbox {
-  background: rgba(168, 85, 247, 0.16);
-  color: #c084fc;
-  border: 1px solid rgba(168, 85, 247, 0.35);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 .pill-xray {
-  background: rgba(56, 189, 248, 0.14);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .pill-hy2 {
-  background: rgba(6, 182, 212, 0.15);
-  color: #22d3ee;
-  border: 1px solid rgba(6, 182, 212, 0.35);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .pill-hy2-warn {
-  background: rgba(245, 158, 11, 0.16);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
 .deploy-core-switcher {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 12px 14px;
   margin-bottom: 14px;
 }
 
 .core-switch-btn {
-  background: rgba(30, 41, 59, 0.85);
-  color: #94a3b8;
-  border: 1px solid rgba(71, 85, 105, 0.6);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-strong);
   border-radius: 6px;
   padding: 6px 12px;
   font-size: 12px;
@@ -2882,32 +3034,32 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .core-switch-btn.active {
-  background: rgba(56, 189, 248, 0.2);
-  color: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.65);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent);
 }
 
 .core-switch-btn.core-switch-singbox.active {
-  background: rgba(168, 85, 247, 0.22);
-  color: #d8b4fe;
-  border-color: rgba(168, 85, 247, 0.7);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border-color: var(--badge-purple-border);
 }
 
 .deploy-core-hint {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 .hy2-config-box {
-  background: rgba(88, 28, 135, 0.14);
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  background: var(--badge-purple-bg);
+  border: 1px solid var(--badge-purple-border);
   border-radius: 6px;
   padding: 10px 12px;
   margin-bottom: 12px;
 }
 
 .cn-policy-box {
-  background: rgba(16, 185, 129, 0.08);
+  background: var(--badge-ready-bg);
   border: 1px solid rgba(16, 185, 129, 0.28);
   border-radius: 6px;
   padding: 10px 12px;
@@ -2932,9 +3084,9 @@ const handleRevokeDelete = async (nodeId) => {
   gap: 5px;
   padding: 5px 8px;
   border-radius: 5px;
-  background: rgba(15, 23, 42, 0.65);
-  border: 1px solid rgba(51, 65, 85, 0.7);
-  color: #cbd5e1;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-secondary);
   font-size: 11px;
   cursor: pointer;
   user-select: none;
@@ -2942,14 +3094,14 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .cn-app-chip.active {
-  background: rgba(16, 185, 129, 0.18);
-  border-color: rgba(52, 211, 153, 0.65);
-  color: #6ee7b7;
+  background: var(--badge-ready-bg);
+  border-color: var(--badge-ready-fg);
+  color: var(--badge-ready-fg);
 }
 
 .reality-preset-box {
-  background: rgba(14, 116, 144, 0.1);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
   border-radius: 6px;
   padding: 10px 12px;
   margin-bottom: 12px;
@@ -2972,9 +3124,9 @@ const handleRevokeDelete = async (nodeId) => {
 .sni-select-box {
   flex: 1;
   min-width: 0;
-  background: #0f172a;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  color: #f1f5f9;
+  background: var(--bg-input);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
   border-radius: 6px;
   padding: 7px 10px;
   font-size: 12px;
@@ -2983,8 +3135,8 @@ const handleRevokeDelete = async (nodeId) => {
   cursor: pointer;
 }
 .sni-select-box:focus {
-  border-color: #38bdf8;
-  box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .btn-sni-mini,

@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/smtp"
@@ -17,8 +18,26 @@ import (
 	"wimotek/hub-go/internal/models"
 )
 
+var serverChanHTTPClient = &http.Client{
+	Timeout: 10 * time.Second,
+	Transport: &http.Transport{
+		MaxIdleConns:        20,
+		MaxIdleConnsPerHost: 10,
+		IdleConnTimeout:     60 * time.Second,
+		TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12},
+	},
+}
+
+func hasHeaderControlChars(s string) bool {
+	return strings.ContainsAny(s, "\r\n\x00")
+}
+
+func sanitizeSingleLine(s string) string {
+	return strings.NewReplacer("\r", "", "\n", "", "\x00", "").Replace(strings.TrimSpace(s))
+}
+
 func encodeHeaderUTF8(s string) string {
-	return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(s)) + "?="
+	return "=?UTF-8?B?" + base64.StdEncoding.EncodeToString([]byte(sanitizeSingleLine(s))) + "?="
 }
 
 func SendSMTPEmail(toEmail, subject, htmlBody string) (bool, string) {
@@ -35,6 +54,13 @@ func SendSMTPEmail(toEmail, subject, htmlBody string) (bool, string) {
 
 	if host == "" || user == "" || pass == "" {
 		return false, "SMTP 邮件发信服务器尚未配置"
+	}
+	toEmail = strings.TrimSpace(toEmail)
+	if toEmail == "" || !strings.Contains(toEmail, "@") || strings.ContainsAny(toEmail, " \t<>\r\n\x00") {
+		return false, "收件人邮箱地址格式无效"
+	}
+	if hasHeaderControlChars(host) || hasHeaderControlChars(user) || strings.ContainsAny(user, " \t<>") {
+		return false, "SMTP 配置包含非法控制字符"
 	}
 
 	addr := net.JoinHostPort(host, strconv.Itoa(port))
@@ -112,14 +138,13 @@ func SendServerChan(sendKey, title, desp string) (bool, string) {
 	form.Set("title", title)
 	form.Set("desp", desp)
 
-	client := &http.Client{Timeout: 10 * time.Second}
 	req, err := http.NewRequest(http.MethodPost, apiURL, strings.NewReader(form.Encode()))
 	if err != nil {
 		return false, err.Error()
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.Header.Set("User-Agent", "Xray-Notify/1.0")
-	resp, err := client.Do(req)
+	resp, err := serverChanHTTPClient.Do(req)
 	if err != nil {
 		return false, fmt.Sprintf("Server酱请求失败: %v", err)
 	}
@@ -128,7 +153,7 @@ func SendServerChan(sendKey, title, desp string) (bool, string) {
 		Code    int    `json:"code"`
 		Message string `json:"message"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&body); err != nil {
 		return false, fmt.Sprintf("Server酱响应解析失败: %v", err)
 	}
 	if body.Code == 0 {

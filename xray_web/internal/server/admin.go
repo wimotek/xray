@@ -119,6 +119,10 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := store.DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 	cards := []models.Card{}
 	if rows, err := d.Query("SELECT code, traffic_gb, days, is_used, used_by, COALESCE(created_at,''), COALESCE(used_at,''), COALESCE(is_monthly,0) FROM cards ORDER BY created_at DESC LIMIT 200"); err == nil {
 		defer rows.Close()
@@ -159,6 +163,8 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 		coreType    string
 		hy2Enabled  int
 		hy2Port     int
+		hy2SNI      string
+		hy2Mport    string
 		hy2Suffix   string
 	}
 	templates := make([]nodeTemplate, 0, len(allNodes))
@@ -186,18 +192,22 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 			core = "xray"
 		}
 		hy2Suffix := ""
+		hy2SNIOut := ""
+		hy2MportOut := ""
 		if n.NetMode != "reverse_wss" && (core == "xray" || core == "singbox") && n.Hy2Enabled == 1 && n.Hy2Port > 0 {
 			fmtHost := common.FormatHostLiteral(n.IP)
 			hy2SNI := strings.TrimSpace(n.Hy2SNI)
 			if hy2SNI == "" {
 				hy2SNI = chosenSNI
 			}
+			hy2SNIOut = hy2SNI
 			ins := 0
 			if n.Hy2Insecure != 0 {
 				ins = 1
 			}
 			pin := strings.ToLower(nonHexPinRe.ReplaceAllString(n.Hy2CertSHA256, ""))
 			mport := common.NormalizeHy2Mport(n.Hy2Mport)
+			hy2MportOut = mport
 			parts := []string{"sni=" + url.QueryEscape(hy2SNI)}
 			if mport != "" {
 				parts = append(parts, "mport="+mport)
@@ -213,10 +223,11 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 			id: n.ID, nodeID: n.NodeID, name: n.Name, ip: n.IP, port: n.Port,
 			pbk: n.PBK, sid: n.SID, sni: chosenSNI, serverNames: snis,
 			linkSuffix: linkSuffix, coreType: core, hy2Enabled: n.Hy2Enabled,
-			hy2Port: n.Hy2Port, hy2Suffix: hy2Suffix,
+			hy2Port: n.Hy2Port, hy2SNI: hy2SNIOut, hy2Mport: hy2MportOut, hy2Suffix: hy2Suffix,
 		})
 	}
 
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	users := make([]map[string]any, 0, len(rawUsers))
 	for _, u := range rawUsers {
 		links := make([]map[string]any, 0, len(templates))
@@ -229,13 +240,17 @@ func (s *Server) handleAdminData(w http.ResponseWriter, r *http.Request) {
 				"id": nt.id, "node_id": nt.nodeID, "name": nt.name, "ip": nt.ip, "port": nt.port,
 				"pbk": nt.pbk, "sid": nt.sid, "sni": nt.sni, "server_names": nt.serverNames,
 				"selected_sni": nt.sni, "core_type": nt.coreType, "hy2_enabled": nt.hy2Enabled,
-				"hy2_port": nt.hy2Port, "link": "vless://" + u.UUID + nt.linkSuffix, "hy2_link": hy2Link,
+				"hy2_port": nt.hy2Port, "hy2_sni": nt.hy2SNI, "hy2_mport": nt.hy2Mport,
+				"link": "vless://" + u.UUID + nt.linkSuffix, "hy2_link": hy2Link,
 			})
 		}
+		isOverQuota, isExpired, effectiveStatus := common.ComputeUserEffectiveStatus(u, nowStr)
 		users = append(users, map[string]any{
 			"username": u.Username, "email": u.Email, "traffic_limit_mb": u.TrafficLimitMB,
 			"used_mb": math.Round(u.UsedMB*100) / 100, "expire_date": u.ExpireDate,
-			"role": u.Role, "uuid": u.UUID, "status": u.Status, "notify_type": u.NotifyType,
+			"role": u.Role, "uuid": u.UUID, "status": u.Status,
+			"is_over_quota": isOverQuota, "is_expired": isExpired, "effective_status": effectiveStatus,
+			"notify_type": u.NotifyType,
 			"is_monthly": u.IsMonthly, "reset_day": u.ResetDay, "user_group": u.UserGroup,
 			"sub_url":    fmt.Sprintf("%s/api/sub?token=%s", hostPrefix, u.UUID),
 			"node_links": links,
@@ -331,6 +346,10 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 	name := strField(data, "name")
 	ip := strField(data, "ip")
 	port := intField(data, "port", 443)
+	if port < 1 || port > 65535 {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "节点 TCP 端口必须在 1~65535 之间"})
+		return
+	}
 	rawDest := orDef(strField(data, "dest"), common.DefaultRealityDest)
 	rawServerNames := strField(data, "server_names")
 	rawSNI := orDef(strField(data, "sni"), common.DefaultRealitySNI)
@@ -354,6 +373,10 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 	}
 
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 	n, err := db.ScanNode(d.QueryRow("SELECT "+db.NodeSelectCols+" FROM nodes WHERE node_id = ? LIMIT 1", nodeID))
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "未找到对应节点"})
@@ -403,9 +426,11 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 	hy2Port := n.Hy2Port
 	if rawP := strField(data, "hy2_port"); rawP != "" {
 		pVal := intField(data, "hy2_port", hy2Port)
-		if pVal >= 0 && pVal <= 65535 {
-			hy2Port = pVal
+		if pVal < 0 || pVal > 65535 {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "Hysteria2 UDP 端口必须在 1~65535 之间"})
+			return
 		}
+		hy2Port = pVal
 	}
 	hy2SNI := n.Hy2SNI
 	if _, ok := data["hy2_sni"]; ok {
@@ -438,6 +463,7 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	hy2SNI = strings.TrimSpace(hy2SNI)
 	if hy2Enabled == 1 {
 		if hy2Port <= 0 {
 			hy2Port = port
@@ -445,17 +471,43 @@ func (s *Server) handleAdminNodeSaveConfig(w http.ResponseWriter, r *http.Reques
 				hy2Port = 443
 			}
 		}
-		if strings.TrimSpace(hy2SNI) == "" {
-			hy2SNI = "www.bing.com"
+	}
+
+	prevEffHy2SNI := strings.TrimSpace(n.Hy2SNI)
+	if prevEffHy2SNI == "" {
+		prevEffHy2SNI = strings.TrimSpace(n.SNI)
+	}
+	curEffHy2SNI := hy2SNI
+	if curEffHy2SNI == "" {
+		curEffHy2SNI = primarySNI
+	}
+
+	agentHealthOut := n.AgentHealth
+	hy2Changed := hy2Enabled != n.Hy2Enabled || hy2Port != n.Hy2Port || hy2SNI != n.Hy2SNI ||
+		(hy2Enabled == 1 && prevEffHy2SNI != curEffHy2SNI) || hy2Insecure != n.Hy2Insecure || hy2Mport != n.Hy2Mport
+	if hy2Changed && strings.TrimSpace(agentHealthOut) != "" {
+		// Clear stale hy2_ready flag so subscriptions reflect newly enabled Hy2 immediately while awaiting fresh heartbeat.
+		if ah := common.ParseAgentHealth(agentHealthOut); ah != nil {
+			delete(ah, "hy2_ready")
+			if b, err := json.Marshal(ah); err == nil {
+				agentHealthOut = string(b)
+			}
 		}
 	}
 
 	_, _ = d.Exec(`UPDATE nodes SET name=?, ip=?, port=?, dest=?, sni=?, server_names=?, sid=?, node_key=?,
-		block_cn=?, cn_block_apps=?, cn_block_domains=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, last_probe=''
+		block_cn=?, cn_block_apps=?, cn_block_domains=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, agent_health=?, last_probe=''
 		WHERE node_id = ?`,
 		name, ip, port, dest, primarySNI, serverNamesStr, sid, nodeKey,
-		blockCN, cnBlockApps, cnBlockDomains, hy2Enabled, hy2Port, hy2SNI, hy2Insecure, hy2Mport, nodeID)
+		blockCN, cnBlockApps, cnBlockDomains, hy2Enabled, hy2Port, hy2SNI, hy2Insecure, hy2Mport, agentHealthOut, nodeID)
 	db.Get().InvalidateNodesCache()
+	if hy2Changed {
+		stateTxt := "关闭"
+		if hy2Enabled == 1 {
+			stateTxt = fmt.Sprintf("开启 (UDP:%d)", hy2Port)
+		}
+		db.Get().AddAuditLog("info", "NODE_HY2_CONFIG_UPDATED", nodeID, name, ip, "管理员已更新节点 Hysteria2 策略："+stateTxt)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "节点网络配置已保存！"})
 }
 
@@ -887,26 +939,137 @@ func (s *Server) handleAdminUserEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target := strField(data, "target_user")
+	if target == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "缺少目标用户名"})
+		return
+	}
 	limitMB := int64(intField(data, "limit_mb", 0))
+	if limitMB < 0 || limitMB > 104857600 {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "流量配额须在 0 ~ 104857600 MB 之间（0 表示不限流量）"})
+		return
+	}
 	cleanExp := common.NormalizeExpireDate(strField(data, "expire_date"))
 	isMonthly := 0
 	if boolField(data, "is_monthly", false) {
 		isMonthly = 1
 	}
 	resetDay := intField(data, "reset_day", 1)
-	if resetDay <= 0 {
+	if resetDay < 1 {
 		resetDay = 1
+	} else if resetDay > 28 {
+		resetDay = 28
 	}
 	userGroup := orDef(strField(data, "user_group"), "default")
 
-	_, _ = db.Get().DB().Exec("UPDATE users SET traffic_limit_mb=?, expire_date=?, is_monthly=?, reset_day=?, user_group=? WHERE username=?",
+	res, err := db.Get().DB().Exec("UPDATE users SET traffic_limit_mb=?, expire_date=?, is_monthly=?, reset_day=?, user_group=? WHERE username=?",
 		limitMB, cleanExp, isMonthly, resetDay, userGroup, target)
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": "更新用户属性失败"})
+		return
+	}
+	if aff, _ := res.RowsAffected(); aff == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "未找到目标用户"})
+		return
+	}
 	db.Get().InvalidateUsersCache()
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":        200,
 		"msg":         fmt.Sprintf("用户 [%s] 属性已更新！所属用户组：%s，到期时限：%s", target, userGroup, cleanExp),
 		"expire_date": cleanExp,
 		"user_group":  userGroup,
+	})
+}
+
+func (s *Server) handleAdminUserAddTraffic(w http.ResponseWriter, r *http.Request) {
+	data := decodeJSON(r)
+	adminUser := strField(data, "admin_user")
+	if !common.CheckAdmin(r, adminUser, strField(data, "admin_pwd")) {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "无权限"})
+		return
+	}
+	target := strField(data, "target_user")
+	if target == "" {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "缺少目标用户名"})
+		return
+	}
+	addMB := int64(math.Round(floatField(data, "add_mb", 0)))
+	if addMB == 0 {
+		if addGB := floatField(data, "add_gb", 0); addGB > 0 {
+			addMB = int64(math.Round(addGB * 1024))
+		}
+	}
+	resetUsed := boolField(data, "reset_used", false)
+	if addMB < 0 || addMB > 10485760 {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "单次增加流量须在 0 ~ 10485760 MB (10TB) 之间"})
+		return
+	}
+	if addMB == 0 && !resetUsed {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "请输入大于 0 的增加流量数值，或勾选清零已用流量"})
+		return
+	}
+
+	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
+	u, err := db.ScanUser(d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? LIMIT 1", target))
+	if err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "未找到目标用户"})
+		return
+	}
+
+	var updateErr error
+	msgParts := []string{}
+	if addMB > 0 && u.TrafficLimitMB > 0 {
+		if resetUsed {
+			_, updateErr = d.Exec("UPDATE users SET traffic_limit_mb = traffic_limit_mb + ?, used_mb = 0 WHERE id = ?", addMB, u.ID)
+			msgParts = append(msgParts, fmt.Sprintf("增加配额 +%d MB", addMB), "已用流量已清零")
+		} else {
+			_, updateErr = d.Exec("UPDATE users SET traffic_limit_mb = traffic_limit_mb + ? WHERE id = ?", addMB, u.ID)
+			msgParts = append(msgParts, fmt.Sprintf("增加配额 +%d MB", addMB))
+		}
+	} else if resetUsed {
+		_, updateErr = d.Exec("UPDATE users SET used_mb = 0 WHERE id = ?", u.ID)
+		msgParts = append(msgParts, "已用流量已清零")
+		if addMB > 0 && u.TrafficLimitMB == 0 {
+			msgParts = append(msgParts, "当前已是无限流量，配额保持不限")
+		}
+	} else {
+		writeJSON(w, http.StatusOK, map[string]any{
+			"code":             200,
+			"msg":              fmt.Sprintf("用户 [%s] 当前已是无限流量套餐，无需增加配额", target),
+			"traffic_limit_mb": u.TrafficLimitMB,
+			"used_mb":          math.Round(u.UsedMB*100) / 100,
+		})
+		return
+	}
+
+	if updateErr != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": "增加流量失败，请稍后重试"})
+		return
+	}
+	db.Get().InvalidateUsersCache()
+	updated, err := db.ScanUser(d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE id = ? LIMIT 1", u.ID))
+	if err != nil {
+		updated = u
+		if resetUsed {
+			updated.UsedMB = 0
+		}
+		if addMB > 0 && updated.TrafficLimitMB > 0 {
+			updated.TrafficLimitMB += addMB
+		}
+	}
+	isOverQuota, isExpired, effectiveStatus := common.ComputeUserEffectiveStatus(updated, time.Now().Format("2006-01-02 15:04:05"))
+	db.Get().AddAuditLog("info", "ADMIN_USER_ADD_TRAFFIC", "", "", "", fmt.Sprintf("管理员 [%s] 为用户 [%s] 调整流量：%s（新配额 %d MB / 已用 %.2f MB）", adminUser, target, strings.Join(msgParts, "，"), updated.TrafficLimitMB, updated.UsedMB))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"code":             200,
+		"msg":              fmt.Sprintf("用户 [%s] 流量操作成功：%s！", target, strings.Join(msgParts, "，")),
+		"traffic_limit_mb": updated.TrafficLimitMB,
+		"used_mb":          math.Round(updated.UsedMB*100) / 100,
+		"is_over_quota":    isOverQuota,
+		"is_expired":       isExpired,
+		"effective_status": effectiveStatus,
 	})
 }
 
@@ -919,13 +1082,20 @@ func (s *Server) handleAdminUserResetUUID(w http.ResponseWriter, r *http.Request
 	target := strField(data, "target_user")
 	newUUID := db.NewUUID()
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 	u, err := db.ScanUser(d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? LIMIT 1", target))
 	if err == nil {
 		_, _ = d.Exec("UPDATE users SET uuid = ? WHERE id = ?", newUUID, u.ID)
 		db.Get().InvalidateUsersCache()
 		title := "【安全通知】管理员已重置您的节点连接凭证 (UUID)"
 		content := fmt.Sprintf("您好 %s，管理员已为您重置节点连接凭证。旧凭证已彻底失效断网，请登录控制台复制最新订阅地址重新导入！", target)
-		go notify.NotifyUser(u, title, "<h3>"+html.EscapeString(title)+"</h3><p>"+html.EscapeString(content)+"</p>", content)
+		go func(targetUser models.User, t, body, text string) {
+			defer func() { _ = recover() }()
+			notify.NotifyUser(targetUser, t, body, text)
+		}(u, title, "<h3>"+html.EscapeString(title)+"</h3><p>"+html.EscapeString(content)+"</p>", content)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": fmt.Sprintf("用户 [%s] 凭证 (UUID) 已重置为: %s", target, newUUID)})
 }
@@ -943,30 +1113,43 @@ func (s *Server) handleAdminUserResetPassword(w http.ResponseWriter, r *http.Req
 		return
 	}
 	_, _ = db.Get().DB().Exec("UPDATE users SET password_hash = ? WHERE username = ?", db.HashPwd(newPwd), target)
+	common.InvalidateAdminAuthCache()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": fmt.Sprintf("用户 [%s] 密码已成功重置！", target)})
 }
 
 func (s *Server) handleAdminUserStatus(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
-	if !common.CheckAdmin(r, strField(data, "admin_user"), strField(data, "admin_pwd")) {
+	adminUser := strField(data, "admin_user")
+	if !common.CheckAdmin(r, adminUser, strField(data, "admin_pwd")) {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "无权限"})
 		return
 	}
 	target := strField(data, "target_user")
 	status := intField(data, "status", 1)
+	if status == 0 && strings.EqualFold(target, adminUser) {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "不能封禁当前正在操作的管理员账号"})
+		return
+	}
 	_, _ = db.Get().DB().Exec("UPDATE users SET status = ? WHERE username = ?", status, target)
+	common.InvalidateAdminAuthCache()
 	db.Get().InvalidateUsersCache()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": fmt.Sprintf("用户 [%s] 状态已更新", target)})
 }
 
 func (s *Server) handleAdminUserDelete(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
-	if !common.CheckAdmin(r, strField(data, "admin_user"), strField(data, "admin_pwd")) {
+	adminUser := strField(data, "admin_user")
+	if !common.CheckAdmin(r, adminUser, strField(data, "admin_pwd")) {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "无权限"})
 		return
 	}
 	target := strField(data, "target_user")
+	if strings.EqualFold(target, adminUser) {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "不能删除当前正在操作的管理员账号"})
+		return
+	}
 	_, _ = db.Get().DB().Exec("DELETE FROM users WHERE username = ?", target)
+	common.InvalidateAdminAuthCache()
 	db.Get().InvalidateUsersCache()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": fmt.Sprintf("用户 [%s] 已被彻底删除", target)})
 }
@@ -1022,6 +1205,7 @@ func (s *Server) handleAdminNotifySend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func(list []models.User, t, h, c string) {
+		defer func() { _ = recover() }()
 		for _, u := range list {
 			notify.NotifyUser(u, t, h, c)
 			time.Sleep(500 * time.Millisecond)

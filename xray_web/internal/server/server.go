@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/fs"
+	"log"
 	"mime"
 	"net/http"
 	"path"
@@ -25,8 +26,9 @@ import (
 )
 
 type Server struct {
-	mux   *http.ServeMux
-	webFS fs.FS
+	mux          *http.ServeMux
+	webFS        fs.FS
+	OnCertReload func() error
 }
 
 func New(webFS fs.FS) *Server {
@@ -62,7 +64,7 @@ func (g *gzipResponseWriter) decide() {
 		return
 	}
 	ct := strings.ToLower(h.Get("Content-Type"))
-	if strings.Contains(ct, "application/json") || strings.HasPrefix(ct, "text/plain") {
+	if strings.Contains(ct, "application/json") || strings.HasPrefix(ct, "text/plain") || strings.Contains(ct, "image/svg+xml") {
 		g.useGzip = true
 		h.Del("Content-Length")
 		h.Set("Content-Encoding", "gzip")
@@ -116,19 +118,36 @@ func shouldSkipGzip(r *http.Request) bool {
 
 func (s *Server) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[HTTP] panic recovered on %s %s: %v", r.Method, r.URL.Path, rec)
+				if strings.HasPrefix(r.URL.Path, "/api/") {
+					writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "服务内部异常，请稍后重试"})
+				} else {
+					http.Error(w, "Internal Server Error", http.StatusInternalServerError)
+				}
+			}
+		}()
+
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+		if r.TLS != nil {
+			h.Set("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+		}
+
 		p := r.URL.Path
 		if strings.HasPrefix(p, "/api/") {
-			w.Header().Set("Cache-Control", "private, no-store, max-age=0")
-			w.Header().Set("CDN-Cache-Control", "no-store")
-			w.Header().Set("Cloudflare-CDN-Cache-Control", "no-store")
+			h.Set("Cache-Control", "private, no-store, max-age=0")
+			h.Set("CDN-Cache-Control", "no-store")
+			h.Set("Cloudflare-CDN-Cache-Control", "no-store")
 			if !shouldSkipGzip(r) {
 				gw := &gzipResponseWriter{ResponseWriter: w}
 				defer gw.Close()
 				s.mux.ServeHTTP(gw, r)
 				return
 			}
-		} else if strings.HasPrefix(p, "/assets/") {
-			w.Header().Set("X-Content-Type-Options", "nosniff")
 		}
 		s.mux.ServeHTTP(w, r)
 	})
@@ -207,6 +226,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/admin/nodes/revoke_delete", s.handleAdminNodeRevokeDelete)
 	s.mux.HandleFunc("POST /api/admin/nodes/reset_key", s.handleAdminNodeResetKey)
 	s.mux.HandleFunc("POST /api/admin/users/edit", s.handleAdminUserEdit)
+	s.mux.HandleFunc("POST /api/admin/users/add_traffic", s.handleAdminUserAddTraffic)
 	s.mux.HandleFunc("POST /api/admin/users/reset_uuid", s.handleAdminUserResetUUID)
 	s.mux.HandleFunc("POST /api/admin/users/reset_password", s.handleAdminUserResetPassword)
 	s.mux.HandleFunc("POST /api/admin/users/status", s.handleAdminUserStatus)
@@ -439,9 +459,16 @@ func (s *Server) handleSub(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	encoded := base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n")))
+	expireUnix := common.ExpireDateToUnix(u.ExpireDate)
+	var totalBytes int64
+	if u.TrafficLimitMB > 0 {
+		totalBytes = u.TrafficLimitMB * 1024 * 1024
+	}
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%s",
-		int64(u.UsedMB*1024*1024), u.TrafficLimitMB*1024*1024, u.ExpireDate))
+	w.Header().Set("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+	w.Header().Set("Pragma", "no-cache")
+	w.Header().Set("Subscription-Userinfo", fmt.Sprintf("upload=0; download=%d; total=%d; expire=%d",
+		int64(u.UsedMB*1024*1024), totalBytes, expireUnix))
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write([]byte(encoded))
 }
@@ -537,7 +564,11 @@ func buildUserNodesPayload(r *http.Request, u models.User) (string, []map[string
 	subURL := fmt.Sprintf("%s/api/sub?token=%s", hostPrefix, u.UUID)
 	allNodes := db.Get().GetCachedNodes()
 	nowTS := float64(time.Now().UnixNano()) / 1e9
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
 	nodesData := []map[string]any{}
+	if !common.IsUserQuotaAndTimeValid(u, nowStr) {
+		return subURL, nodesData
+	}
 	for _, n := range allNodes {
 		ok, _, _ := common.EvaluateNodeSubHealth(n, nowTS)
 		if !ok || !common.IsUserAllowedForNode(u, n) || len(n.PBK) != 43 {

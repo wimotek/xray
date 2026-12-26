@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -49,6 +51,7 @@ func NewClient(panelURL, nodeID, nodeKeyFile, bootstrapToken, coreType, certPinS
 
 func buildHTTPClient(pinHex string) *http.Client {
 	tlsCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS12,
 		InsecureSkipVerify: true, // compatible with self-signed Hub panel certs; enforced via CertPinSHA256 when provided
 	}
 	if len(pinHex) == 64 {
@@ -64,30 +67,46 @@ func buildHTTPClient(pinHex string) *http.Client {
 		}
 	}
 	return &http.Client{
-		Timeout:   12 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: tlsCfg},
+		Timeout: 12 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig:       tlsCfg,
+			DialContext:           (&net.Dialer{Timeout: 8 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   8 * time.Second,
+			ResponseHeaderTimeout: 10 * time.Second,
+			IdleConnTimeout:       90 * time.Second,
+			MaxIdleConns:          8,
+		},
 	}
 }
 
 func (c *Client) SaveNodeKey(key string) {
 	c.NodeKey = strings.TrimSpace(key)
 	_ = os.MkdirAll(filepath.Dir(c.NodeKeyFile), 0o755)
-	_ = os.WriteFile(c.NodeKeyFile, []byte(c.NodeKey+"\n"), 0o600)
+	tmpFile := c.NodeKeyFile + ".tmp"
+	if err := os.WriteFile(tmpFile, []byte(c.NodeKey+"\n"), 0o600); err == nil {
+		if err := os.Rename(tmpFile, c.NodeKeyFile); err != nil {
+			_ = os.Remove(tmpFile)
+			_ = os.WriteFile(c.NodeKeyFile, []byte(c.NodeKey+"\n"), 0o600)
+		}
+	}
 }
 
-func (c *Client) PostJSON(url string, payload any) (map[string]any, error) {
+func (c *Client) PostJSON(endpoint string, payload any) (map[string]any, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		c.LastError = err.Error()
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, url, bytes.NewReader(body))
+	req, err := http.NewRequest(http.MethodPost, endpoint, bytes.NewReader(body))
 	if err != nil {
 		c.LastError = err.Error()
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "wimotek-edge-agent/1.0")
+	if c.NodeKey != "" {
+		req.Header.Set("X-Node-Token", c.NodeKey)
+	}
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		c.LastError = err.Error()
@@ -231,15 +250,15 @@ func (c *Client) SendHeartbeat(p HeartbeatParams) (map[string]any, bool) {
 		payload["node_key"] = c.NodeKey
 	}
 
-	url := c.PanelURL + "/api/node/heartbeat"
-	resp, err := c.PostJSON(url, payload)
+	endpoint := c.PanelURL + "/api/node/heartbeat"
+	resp, err := c.PostJSON(endpoint, payload)
 	if err != nil || resp == nil {
 		return nil, false
 	}
 	if intFromAny(resp["code"], 200) == 403 && !isBoot && c.BootstrapToken != "" {
 		delete(payload, "node_key")
 		payload["bootstrap_token"] = c.BootstrapToken
-		if retryResp, rerr := c.PostJSON(url, payload); rerr == nil && retryResp != nil {
+		if retryResp, rerr := c.PostJSON(endpoint, payload); rerr == nil && retryResp != nil {
 			resp = retryResp
 		}
 	}
@@ -272,12 +291,13 @@ func (c *Client) FetchSync() *SyncResponse {
 	if c.PanelURL == "" || c.NodeKey == "" {
 		return nil
 	}
-	url := fmt.Sprintf("%s/api/node/sync?node_id=%s&token=%s", c.PanelURL, c.NodeID, c.NodeKey)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
+	endpoint := fmt.Sprintf("%s/api/node/sync?node_id=%s", c.PanelURL, url.QueryEscape(c.NodeID))
+	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
 	if err != nil {
 		return nil
 	}
 	req.Header.Set("User-Agent", "wimotek-edge-agent/1.0")
+	req.Header.Set("X-Node-Token", c.NodeKey)
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil

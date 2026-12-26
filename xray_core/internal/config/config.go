@@ -146,9 +146,6 @@ func Load() *Config {
 		serverNames = "www.microsoft.com"
 	}
 	hy2SNI := strings.TrimSpace(os.Getenv("HY2_SNI"))
-	if hy2SNI == "" {
-		hy2SNI = "www.bing.com"
-	}
 	hy2Masq := strings.TrimSpace(os.Getenv("HY2_MASQUERADE"))
 	if hy2Masq == "" {
 		hy2Masq = "https://www.bing.com"
@@ -225,6 +222,15 @@ func (c *Config) ServerNameList() []string {
 
 func (c *Config) FirstServerName() string {
 	return c.ServerNameList()[0]
+}
+
+// EffectiveHy2SNI returns the explicit HY2_SNI override if configured,
+// otherwise automatically aligns with REALITY's primary server name.
+func (c *Config) EffectiveHy2SNI() string {
+	if s := strings.TrimSpace(c.Hy2SNI); s != "" {
+		return s
+	}
+	return c.FirstServerName()
 }
 
 func (c *Config) EffectiveHy2CertPaths() (string, string) {

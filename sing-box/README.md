@@ -236,8 +236,8 @@ sudo sysctl --system
 - 若在极少数 LXC / 精简宿主机内核下 `xattr` 权能不生效，可在宿主机执行 `sudo sysctl -w net.ipv4.ip_unprivileged_port_start=0` 或改用高位端口（如 `-e PORT=8443 -e HY2_PORT=8443`）。
 
 ### 5. Hysteria2 TLS 证书策略（两种方式任选）
-- **方式 A：零配置自动 ECDSA 自签证书（默认）**：启动时由内置 `sb-helper` 自动生成 `/data/hy2_cert.pem` 与 `/data/hy2_key.pem`（默认 `HY2_SNI=www.bing.com`、`HY2_INSECURE=true`），Hub 订阅自动携带 `insecure=1`。
-- **方式 B：挂载自有域名的正规 CA 证书（免 `insecure`）**：确保证书对 UID `10001` 可读，挂载后配置 `HY2_CERT_PATH`、`HY2_KEY_PATH`、`HY2_SNI` 与 `HY2_INSECURE=false`。
+- **方式 A：零配置自动 ECDSA 自签证书 + 指纹固定（默认）**：`HY2_SNI` 留空时默认自动对齐 REALITY 首选 SNI，启动时自动生成 `/data/hy2_cert.pem` 与 `/data/hy2_key.pem` 并上报 SHA-256 指纹，Hub 订阅自动携带 `pinSHA256`（抗中间人攻击，无需自备域名与证书）。
+- **方式 B：挂载节点自有域名的正规 CA 证书（免自签校验）**：在**边缘节点宿主机**准备指向该节点 IP 的自有域名证书（确保对 UID `10001` 可读），挂载进节点容器并设置 `HY2_CERT_PATH`、`HY2_KEY_PATH`、`HY2_SNI=你的节点域名` 与 `HY2_INSECURE=false`。
 
 ### 6. （进阶可选）Hysteria2 UDP 端口跳跃防 QoS
 若部分运营商对单个长连接 UDP 端口限速，可在宿主机通过 `iptables` 将一段 UDP 端口转发到 `HY2_PORT`（如 `20000:30000/udp -> 443/udp`，请先在云服务器安全组与本机防火墙放行 `20000-30000/UDP`，并将 `eth0` 替换为实际公网网卡名）：
@@ -279,7 +279,7 @@ sudo iptables -t nat -L PREROUTING -n -v --line-numbers
 | `SERVER_NAMES` | `www.microsoft.com,microsoft.com` | REALITY 伪装 SNI 域名列表（逗号分隔） |
 | `HY2_ENABLED` | `true` | 是否开启 Hysteria2 原生 UDP 入站（`true` / `false`） |
 | `HY2_PORT` | `${PORT}` (`443`) | Hysteria2 UDP 监听端口（与 TCP 443 互不冲突） |
-| `HY2_SNI` | `www.bing.com` | Hysteria2 TLS 证书 SNI（自签证书自动以此生成 SAN） |
+| `HY2_SNI` | *(留空，自动对齐 REALITY 首选 SNI)* | 可选覆写 Hysteria2 TLS 证书 SNI；留空则自动跟随 `SERVER_NAMES` 首选域名，仅节点挂载自有域名 CA 证书时填写 |
 | `HY2_MASQUERADE` | `https://www.bing.com` | Hysteria2 抗探测 HTTP/3 伪装回落地址 |
 | `HY2_UP_MBPS` / `HY2_DOWN_MBPS` | `0` | Hysteria2 服务端限速（Mbps）；`0` 为自动 BBR，大于 `0` 启用 Brutal |
 | `HY2_CERT_PATH` / `HY2_KEY_PATH` | *(自动自签)* | 自定义正规 CA 证书与私钥路径（需对 UID `10001` 可读） |

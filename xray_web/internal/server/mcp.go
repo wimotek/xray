@@ -225,6 +225,9 @@ func mcpTools() []mcpToolDef {
 					return nil, fmt.Errorf("缺少 username")
 				}
 				d := db.Get().DB()
+				if d == nil {
+					return nil, fmt.Errorf("数据库未就绪")
+				}
 				u, err := db.ScanUser(d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? LIMIT 1", uname))
 				if err != nil {
 					return nil, fmt.Errorf("用户不存在: %s", uname)
@@ -232,6 +235,9 @@ func mcpTools() []mcpToolDef {
 				limitMB := u.TrafficLimitMB
 				if _, ok := args["limit_mb"]; ok {
 					limitMB = int64(intField(args, "limit_mb", int(limitMB)))
+					if limitMB < 0 || limitMB > 104857600 {
+						return nil, fmt.Errorf("limit_mb 必须在 0 ~ 104857600 之间")
+					}
 				}
 				exp := u.ExpireDate
 				if raw := strField(args, "expire_date"); raw != "" {
@@ -323,15 +329,13 @@ func mcpTools() []mcpToolDef {
 						hy2Mport = norm
 					}
 				}
+				hy2SNI = strings.TrimSpace(hy2SNI)
 				if hy2En == 1 {
 					if hy2Port <= 0 {
 						hy2Port = n.Port
 						if hy2Port <= 0 {
 							hy2Port = 443
 						}
-					}
-					if strings.TrimSpace(hy2SNI) == "" {
-						hy2SNI = "www.bing.com"
 					}
 				}
 				blockCN := n.BlockCN
@@ -351,22 +355,39 @@ func mcpTools() []mcpToolDef {
 					cnBlockDomains = common.NormalizeCNBlockDomains(strField(args, "cn_block_domains"))
 				}
 				status := intField(args, "status", n.Status)
-				_, err = d.Exec("UPDATE nodes SET name=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, block_cn=?, cn_block_apps=?, cn_block_domains=?, status=? WHERE node_id=?",
-					name, hy2En, hy2Port, hy2SNI, hy2Insecure, hy2Mport, blockCN, cnBlockApps, cnBlockDomains, status, nid)
+				agentHealthOut := n.AgentHealth
+				hy2Changed := hy2En != n.Hy2Enabled || hy2Port != n.Hy2Port || hy2SNI != n.Hy2SNI || hy2Insecure != n.Hy2Insecure || hy2Mport != n.Hy2Mport
+				if hy2Changed && strings.TrimSpace(agentHealthOut) != "" {
+					if ah := common.ParseAgentHealth(agentHealthOut); ah != nil {
+						delete(ah, "hy2_ready")
+						if b, merr := json.Marshal(ah); merr == nil {
+							agentHealthOut = string(b)
+						}
+					}
+				}
+				_, err = d.Exec("UPDATE nodes SET name=?, hy2_enabled=?, hy2_port=?, hy2_sni=?, hy2_insecure=?, hy2_mport=?, block_cn=?, cn_block_apps=?, cn_block_domains=?, status=?, agent_health=? WHERE node_id=?",
+					name, hy2En, hy2Port, hy2SNI, hy2Insecure, hy2Mport, blockCN, cnBlockApps, cnBlockDomains, status, agentHealthOut, nid)
 				if err != nil {
 					return nil, err
 				}
 				db.Get().InvalidateNodesCache()
+				effectiveHy2SNI := hy2SNI
+				if effectiveHy2SNI == "" {
+					if snis := common.GetNodeSNIs(n); len(snis) > 0 {
+						effectiveHy2SNI = snis[0]
+					}
+				}
 				return map[string]any{
-					"ok":               true,
-					"node_id":          nid,
-					"name":             name,
-					"hy2_enabled":      hy2En,
-					"hy2_port":         hy2Port,
-					"hy2_sni":          hy2SNI,
-					"hy2_insecure":     hy2Insecure,
-					"hy2_mport":        hy2Mport,
-					"block_cn":         blockCN,
+					"ok":                true,
+					"node_id":           nid,
+					"name":              name,
+					"hy2_enabled":       hy2En,
+					"hy2_port":          hy2Port,
+					"hy2_sni":           hy2SNI,
+					"effective_hy2_sni": effectiveHy2SNI,
+					"hy2_insecure":      hy2Insecure,
+					"hy2_mport":         hy2Mport,
+					"block_cn":          blockCN,
 					"cn_block_apps":    cnBlockApps,
 					"cn_block_domains": cnBlockDomains,
 					"status":           status,
@@ -451,7 +472,18 @@ func mcpTools() []mcpToolDef {
 				if uname == "" {
 					return nil, fmt.Errorf("缺少 username")
 				}
-				_, err := db.Get().DB().Exec("DELETE FROM users WHERE username = ?", uname)
+				d := db.Get().DB()
+				if d == nil {
+					return nil, fmt.Errorf("数据库未就绪")
+				}
+				var role string
+				if err := d.QueryRow("SELECT COALESCE(role,'user') FROM users WHERE username = ? LIMIT 1", uname).Scan(&role); err != nil {
+					return nil, fmt.Errorf("用户不存在: %s", uname)
+				}
+				if strings.EqualFold(role, "admin") {
+					return nil, fmt.Errorf("安全策略禁止通过 MCP 删除管理员账号: %s", uname)
+				}
+				_, err := d.Exec("DELETE FROM users WHERE username = ? AND role != 'admin'", uname)
 				if err != nil {
 					return nil, err
 				}

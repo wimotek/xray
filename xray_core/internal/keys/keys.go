@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
@@ -221,4 +222,36 @@ func ComputeCertSHA256(certPath string) string {
 	}
 	sum := sha256.Sum256(block.Bytes)
 	return hex.EncodeToString(sum[:])
+}
+
+// IsCertValid checks that certPath/keyPath form a valid TLS keypair and the leaf cert is not expired (with a 7-day buffer).
+func IsCertValid(certPath, keyPath string) bool {
+	return IsCertValidForHost(certPath, keyPath, "")
+}
+
+// IsCertValidForHost checks that certPath/keyPath form a valid, non-expired TLS keypair
+// and that expectedHost (when non-empty) matches the leaf certificate's SAN DNSNames or CommonName.
+func IsCertValidForHost(certPath, keyPath, expectedHost string) bool {
+	kp, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil || len(kp.Certificate) == 0 {
+		return false
+	}
+	leaf, err := x509.ParseCertificate(kp.Certificate[0])
+	if err != nil {
+		return false
+	}
+	now := time.Now()
+	if now.Before(leaf.NotBefore) || now.Add(7*24*time.Hour).After(leaf.NotAfter) {
+		return false
+	}
+	target := strings.ToLower(strings.TrimSpace(expectedHost))
+	if target == "" {
+		return true
+	}
+	for _, dns := range leaf.DNSNames {
+		if strings.EqualFold(strings.TrimSpace(dns), target) {
+			return true
+		}
+	}
+	return strings.EqualFold(strings.TrimSpace(leaf.Subject.CommonName), target)
 }

@@ -36,7 +36,7 @@
             <div class="captcha-group">
               <input v-model="loginCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="loginCaptcha.hint || '答案/计算结果'" @keyup.enter="handleAuth" />
               <div class="captcha-svg-box" @click="refreshCaptcha('login')" title="点击刷新验证码">
-                <div v-if="loginCaptcha.svg" class="captcha-svg-inner" v-html="loginCaptcha.svg"></div>
+                <img v-if="loginCaptchaSrc" :src="loginCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
                 <span v-else class="captcha-fallback">点击刷新验证码</span>
               </div>
             </div>
@@ -65,7 +65,7 @@
             <div class="captcha-group">
               <input v-model="registerCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="registerCaptcha.hint || '答案/计算结果'" />
               <div class="captcha-svg-box" @click="refreshCaptcha('register')" title="点击刷新验证码">
-                <div v-if="registerCaptcha.svg" class="captcha-svg-inner" v-html="registerCaptcha.svg"></div>
+                <img v-if="registerCaptchaSrc" :src="registerCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
                 <span v-else class="captcha-fallback">点击刷新验证码</span>
               </div>
             </div>
@@ -86,7 +86,7 @@
           <div class="form-item">
             <label>🎁 REFERRAL CODE / 推荐邀请码 (选填，双方立赠专属流量与时长)</label>
             <input v-model="authForm.ref_code" type="text" class="cyber-input modal-input font-mono" placeholder="填入好友邀请码，激活双方额外赠送套餐" />
-            <span class="input-hint" style="color: #38bdf8;">🎁 填写邀请人代码，注册激活立送额外赠送高速流量与套餐有效期！</span>
+            <span class="input-hint text-cyan">🎁 填写邀请人代码，注册激活立送额外赠送高速流量与套餐有效期！</span>
           </div>
           <button class="btn-cyber-primary" :disabled="loading" style="width: 100%; margin-top: 6px;" @click="handleAuth">
             {{ loading ? 'AUTHENTICATING...' : '验证并激活账号' }}
@@ -107,7 +107,7 @@
             <div class="captcha-group">
               <input v-model="forgotCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="forgotCaptcha.hint || '答案/计算结果'" />
               <div class="captcha-svg-box" @click="refreshCaptcha('forgot')" title="点击刷新验证码">
-                <div v-if="forgotCaptcha.svg" class="captcha-svg-inner" v-html="forgotCaptcha.svg"></div>
+                <img v-if="forgotCaptchaSrc" :src="forgotCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
                 <span v-else class="captcha-fallback">点击刷新验证码</span>
               </div>
             </div>
@@ -166,6 +166,19 @@ const forgotCaptchaAns = ref('')
 
 const authForm = reactive({ username: '', email: '', code: '', password: '', ref_code: '' })
 const forgotForm = reactive({ email: '', code: '', new_password: '' })
+
+// 安全转换 SVG 字符串为沙箱化的 data:image/svg+xml URI，杜绝 v-html 注入风险
+const svgToDataUri = (svg) => {
+  if (!svg || typeof svg !== 'string') return ''
+  const trimmed = svg.trim()
+  if (!trimmed.startsWith('<svg') || !trimmed.endsWith('</svg>')) return ''
+  if (/<\s*(script|foreignObject|iframe)\b|\bon[a-z]+\s*=|javascript:/i.test(trimmed)) return ''
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(trimmed)}`
+}
+
+const loginCaptchaSrc = computed(() => svgToDataUri(loginCaptcha.svg))
+const registerCaptchaSrc = computed(() => svgToDataUri(registerCaptcha.svg))
+const forgotCaptchaSrc = computed(() => svgToDataUri(forgotCaptcha.svg))
 
 // 核心判断：只有存在非空白有效字符时，才视作有公告，绝不空置渲染
 const cleanSystemNotice = computed(() => (props.systemNotice || '').trim())
@@ -357,7 +370,7 @@ const handleAuth = async () => {
         switchAuthMode('login')
       } else {
         ElMessage.success('登录成功')
-        emit('login-success', { user: res.data.data, password: authForm.password })
+        emit('login-success', { user: res.data.data, password: authForm.password, userToken: res.data.user_token || '' })
       }
     } else {
       ElMessage.error(res.data.msg)
@@ -385,20 +398,19 @@ const handleAuth = async () => {
   box-sizing: border-box;
 }
 
-/* 一体化双列 / 居中拟态卡片 */
+/* 一体化双列 / 居中卡片 */
 .auth-unified-card {
   display: flex;
-  background: #0f172a;
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: 16px;
   overflow: hidden;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-card);
   width: 100%;
   max-width: 440px;
   transition: max-width 0.3s ease;
 }
 
-/* 当包含公告时，自动横向舒展为现代双列布局 (最大宽度 820px) */
 .auth-wrapper.has-notice .auth-unified-card {
   max-width: 820px;
 }
@@ -406,8 +418,8 @@ const handleAuth = async () => {
 /* 左侧：通告面板 */
 .notice-side-panel {
   flex: 1.1;
-  background: linear-gradient(145deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.85));
-  border-right: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-subtle);
   padding: 36px 32px;
   display: flex;
   flex-direction: column;
@@ -421,11 +433,11 @@ const handleAuth = async () => {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1px;
-  color: #38bdf8;
-  background: rgba(56, 189, 248, 0.12);
+  color: var(--accent);
+  background: var(--accent-soft);
   padding: 4px 10px;
   border-radius: 20px;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  border: 1px solid var(--accent-border);
   align-self: flex-start;
   margin-bottom: 16px;
 }
@@ -434,14 +446,13 @@ const handleAuth = async () => {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #38bdf8;
-  box-shadow: 0 0 8px #38bdf8;
+  background: var(--accent);
 }
 
 .notice-side-title {
   margin: 0 0 14px 0;
   font-size: 18px;
-  color: #f8fafc;
+  color: var(--text-primary);
   font-weight: 700;
 }
 
@@ -449,9 +460,9 @@ const handleAuth = async () => {
   flex: 1;
   font-size: 13px;
   line-height: 1.8;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   white-space: pre-wrap;
-  word-break: break-all;
+  word-break: break-word;
   overflow-y: auto;
   max-height: 320px;
   padding-right: 8px;
@@ -461,15 +472,15 @@ const handleAuth = async () => {
   width: 4px;
 }
 .notice-side-content::-webkit-scrollbar-thumb {
-  background: #334155;
+  background: var(--border-strong);
   border-radius: 2px;
 }
 
 .notice-bottom-hint {
   font-size: 11px;
-  color: #64748b;
+  color: var(--text-muted);
   margin-top: 20px;
-  border-top: 1px dashed rgba(255, 255, 255, 0.08);
+  border-top: 1px dashed var(--border-strong);
   padding-top: 14px;
 }
 
@@ -481,26 +492,25 @@ const handleAuth = async () => {
   display: flex;
   flex-direction: column;
   justify-content: center;
-  background: #0f172a;
+  background: var(--bg-surface);
 }
 
 .card-title {
   margin: 0 0 24px 0;
   font-size: 18px;
   font-weight: 700;
-  color: #f1f5f9;
+  color: var(--text-primary);
   text-align: center;
 }
 
-/* 响应式适配：移动端自然向下堆叠 */
 @media (max-width: 768px) {
   .auth-unified-card {
     flex-direction: column;
-    max-width: 440px !important;
+    max-width: 440px;
   }
   .notice-side-panel {
     border-right: none;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    border-bottom: 1px solid var(--border-subtle);
     padding: 24px;
   }
   .notice-side-content {
@@ -526,18 +536,20 @@ const handleAuth = async () => {
   justify-content: center;
   min-width: 149px;
   min-height: 46px;
-  background: #0b1120;
-  border: 1px solid #334155;
-  border-radius: 6px;
+  background: #09090b;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   padding: 2px;
-  transition: all 0.2s;
+  transition: border-color 0.2s, transform 0.2s;
   user-select: none;
+  overflow: hidden;
 }
 
-.captcha-svg-inner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+.captcha-svg-img {
+  display: block;
+  width: 149px;
+  height: 46px;
+  object-fit: contain;
 }
 
 .captcha-fallback {
@@ -547,8 +559,7 @@ const handleAuth = async () => {
 }
 
 .captcha-svg-box:hover {
-  border-color: #38bdf8;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.25);
-  transform: scale(1.02);
+  border-color: var(--accent);
+  transform: scale(1.01);
 }
 </style>

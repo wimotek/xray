@@ -1,7 +1,6 @@
 package server
 
 import (
-	"crypto/subtle"
 	"fmt"
 	"html"
 	"math"
@@ -21,23 +20,80 @@ import (
 	"wimotek/hub-go/internal/security"
 )
 
-var cardSplitRe = regexp.MustCompile(`[\r\n,;\s]+`)
+var (
+	cardSplitRe    = regexp.MustCompile(`[\r\n,;\s]+`)
+	safeFileUserRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+)
 
-func (s *Server) handleUserRefreshInfo(w http.ResponseWriter, r *http.Request) {
-	data := decodeJSON(r)
-	username := strField(data, "username")
+func extractUserToken(r *http.Request, data map[string]any) string {
+	if hdr := strings.TrimSpace(r.Header.Get("X-User-Token")); hdr != "" {
+		return hdr
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
+		if tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); tok != "" {
+			return tok
+		}
+	}
+	if data != nil {
+		if tok := strField(data, "user_token"); tok != "" {
+			return tok
+		}
+	}
+	return strings.TrimSpace(r.URL.Query().Get("token"))
+}
+
+// verifyUserAuth authenticates user-scoped requests via signed user_token (preferred)
+// or fallback account password (to transparently upgrade legacy localStorage sessions).
+func verifyUserAuth(r *http.Request, data map[string]any, username string) (models.User, int, string) {
+	if strings.TrimSpace(username) == "" {
+		return models.User{}, http.StatusBadRequest, "缺少用户名参数"
+	}
 	d := db.Get().DB()
 	if d == nil {
-		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库未就绪"})
-		return
+		return models.User{}, http.StatusServiceUnavailable, "数据库未就绪"
 	}
 	row := d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? OR email = ? LIMIT 1", username, username)
 	u, err := db.ScanUser(row)
 	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "用户不存在"})
+		return models.User{}, http.StatusUnauthorized, "登录状态无效，请重新登录"
+	}
+	if u.Status == 0 {
+		return models.User{}, http.StatusForbidden, "该账号已被管理员封禁停用"
+	}
+	tok := extractUserToken(r, data)
+	if tok != "" && common.VerifyUserToken(tok, u.Username, u.PasswordHash) {
+		return u, http.StatusOK, ""
+	}
+	if data != nil {
+		if pwd := strField(data, "password"); pwd != "" {
+			if matched, needsUpgrade := db.VerifyPwd(pwd, u.PasswordHash); matched {
+				if needsUpgrade {
+					upgraded := db.HashPwd(pwd)
+					if _, uerr := d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", upgraded, u.ID); uerr == nil {
+						u.PasswordHash = upgraded
+						common.InvalidateAdminAuthCache()
+					}
+				}
+				return u, http.StatusOK, ""
+			}
+		}
+	}
+	return models.User{}, http.StatusUnauthorized, "登录状态已失效，请重新登录"
+}
+
+func (s *Server) handleUserRefreshInfo(w http.ResponseWriter, r *http.Request) {
+	data := decodeJSON(r)
+	username := strField(data, "username")
+	u, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
 		return
 	}
 	subURL, nodesData := buildUserNodesPayload(r, u)
+	refCode := u.ReferralCode
+	if refCode == "" && len(u.UUID) >= 8 {
+		refCode = strings.ToUpper(u.UUID[:8])
+	}
 	resetDay := u.ResetDay
 	if resetDay <= 0 {
 		resetDay = 1
@@ -46,23 +102,34 @@ func (s *Server) handleUserRefreshInfo(w http.ResponseWriter, r *http.Request) {
 	if notifyType == "" {
 		notifyType = "email"
 	}
+	isOverQuota, isExpired, effectiveStatus := common.ComputeUserEffectiveStatus(u, time.Now().Format("2006-01-02 15:04:05"))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"code": 200,
+		"code":       200,
+		"user_token": common.IssueUserToken(u.Username, u.PasswordHash),
 		"data": map[string]any{
-			"username":       u.Username,
-			"email":          u.Email,
-			"role":           u.Role,
-			"uuid":           u.UUID,
-			"used_mb":        math.Round(u.UsedMB*100) / 100,
-			"limit_mb":       u.TrafficLimitMB,
-			"expire_date":    u.ExpireDate,
-			"is_monthly":     u.IsMonthly,
-			"reset_day":      resetDay,
-			"user_group":     u.UserGroup,
-			"sub_url":        subURL,
-			"nodes":          nodesData,
-			"notify_type":    notifyType,
-			"serverchan_key": u.ServerChanKey,
+			"username":            u.Username,
+			"email":               u.Email,
+			"role":                u.Role,
+			"uuid":                u.UUID,
+			"status":              u.Status,
+			"is_over_quota":       isOverQuota,
+			"is_expired":          isExpired,
+			"effective_status":    effectiveStatus,
+			"used_mb":             math.Round(u.UsedMB*100) / 100,
+			"limit_mb":            u.TrafficLimitMB,
+			"expire_date":         u.ExpireDate,
+			"is_monthly":          u.IsMonthly,
+			"reset_day":           resetDay,
+			"user_group":          u.UserGroup,
+			"sub_url":             subURL,
+			"nodes":               nodesData,
+			"notify_type":         notifyType,
+			"serverchan_key":      u.ServerChanKey,
+			"referral_code":       refCode,
+			"invited_by":          u.InvitedBy,
+			"referral_count":      u.ReferralCount,
+			"referral_bonus_gb":   u.ReferralBonusGB,
+			"referral_bonus_days": u.ReferralBonusDays,
 		},
 	})
 }
@@ -70,17 +137,12 @@ func (s *Server) handleUserRefreshInfo(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleUserResetUUID(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
 	username := strField(data, "username")
-	if username == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "参数缺失"})
+	u, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
 		return
 	}
 	d := db.Get().DB()
-	row := d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? LIMIT 1", username)
-	u, err := db.ScanUser(row)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]any{"code": 404, "msg": "用户不存在"})
-		return
-	}
 	newUUID := db.NewUUID()
 	if _, err := d.Exec("UPDATE users SET uuid = ? WHERE id = ?", newUUID, u.ID); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "重置凭证失败"})
@@ -112,12 +174,18 @@ func (s *Server) handleUserSendChangeEmailCode(w http.ResponseWriter, r *http.Re
 	}
 	data := decodeJSON(r)
 	username := strField(data, "username")
+	u, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
+		return
+	}
+	realUser := u.Username
 	newEmail := strings.ToLower(strField(data, "new_email"))
-	if username == "" || newEmail == "" || len(newEmail) > 120 || !emailRe.MatchString(newEmail) {
+	if newEmail == "" || len(newEmail) > 120 || !emailRe.MatchString(newEmail) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "请输入合法有效的新电子邮箱"})
 		return
 	}
-	if ok, wait := security.CheckCooldown("chg_email", username+":"+newEmail); !ok {
+	if ok, wait := security.CheckCooldown("chg_email", realUser+":"+newEmail); !ok {
 		writeRateLimit(w, fmt.Sprintf("操作过于频繁，请 %d 秒后再试", wait), wait, 0, 0)
 		return
 	}
@@ -125,30 +193,29 @@ func (s *Server) handleUserSendChangeEmailCode(w http.ResponseWriter, r *http.Re
 		writeRateLimit(w, "该邮箱今日接收验证码次数已达上限，请明天再试", 3600, 0, 0)
 		return
 	}
-	d := db.Get().DB()
-	var curEmail string
-	if err := d.QueryRow("SELECT email FROM users WHERE username = ? LIMIT 1", username).Scan(&curEmail); err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]any{"code": 404, "msg": "用户账号不存在"})
-		return
-	}
-	if strings.EqualFold(curEmail, newEmail) {
+	if strings.EqualFold(u.Email, newEmail) {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "新邮箱不能与当前绑定的旧邮箱相同"})
 		return
 	}
+	d := db.Get().DB()
 	var taken int
-	_ = d.QueryRow("SELECT COUNT(*) FROM users WHERE email = ? AND username != ?", newEmail, username).Scan(&taken)
+	_ = d.QueryRow("SELECT COUNT(*) FROM users WHERE email = ? AND username != ?", newEmail, realUser).Scan(&taken)
 	if taken > 0 {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "该新邮箱已被其他账号绑定使用"})
 		return
 	}
 
-	code := gen6DigitCode()
-	security.SetCooldown("chg_email", username+":"+newEmail, 60)
-	_ = cache.Get().SetJSON("vcode:change_email:"+username+":"+newEmail, map[string]string{"code": code}, 600)
-	security.ResetRateCounter("otp_fail_chg_email", username+":"+newEmail, true)
+	code, err := gen6DigitCode()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "生成安全验证码失败，请稍后重试"})
+		return
+	}
+	security.SetCooldown("chg_email", realUser+":"+newEmail, 60)
+	_ = cache.Get().SetJSON("vcode:change_email:"+realUser+":"+newEmail, map[string]string{"code": code}, 600)
+	security.ResetRateCounter("otp_fail_chg_email", realUser+":"+newEmail, true)
 
 	body := fmt.Sprintf(`<div style="font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:25px;border-radius:8px;"><h2 style="color:#38bdf8;">📧 Xray Reality 更换绑定邮箱验证</h2><p>您好 <b>%s</b>！您正在申请将账号绑定邮箱更换为本邮箱地址。</p><p>您的安全验证码为：<b style="font-size:24px;color:#10b981;letter-spacing:2px;">%s</b></p><p style="color:#94a3b8;font-size:12px;">验证码 10 分钟内有效。如非本人操作，请立即检查账号安全。</p></div>`,
-		html.EscapeString(username), code)
+		html.EscapeString(realUser), code)
 	if ok, msg := notify.SendSMTPEmail(newEmail, "【Xray】更换绑定邮箱验证码", body); !ok {
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "验证码投递失败: " + msg})
 		return
@@ -171,22 +238,36 @@ func (s *Server) handleUserChangeEmail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	row := d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? OR email = ? LIMIT 1", username, username)
 	u, err := db.ScanUser(row)
-	wantHash := db.HashPwd(password)
-	if err != nil || subtle.ConstantTimeCompare([]byte(u.PasswordHash), []byte(wantHash)) != 1 {
+	pwdOK, needsUpgrade := false, false
+	if err == nil {
+		pwdOK, needsUpgrade = db.VerifyPwd(password, u.PasswordHash)
+	}
+	if err != nil || u.Status == 0 || !pwdOK {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"code": 401, "msg": "当前账号登录密码验证失败"})
 		return
+	}
+	if needsUpgrade {
+		upgraded := db.HashPwd(password)
+		if _, uerr := d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", upgraded, u.ID); uerr == nil {
+			u.PasswordHash = upgraded
+			common.InvalidateAdminAuthCache()
+		}
 	}
 
 	realUser := u.Username
 	var vc struct {
 		Code string `json:"code"`
 	}
-	matched := cache.Get().GetJSON("vcode:change_email:"+realUser+":"+newEmail, &vc) && vc.Code == code
+	matched := cache.Get().GetJSON("vcode:change_email:"+realUser+":"+newEmail, &vc) && ctEqual(vc.Code, code)
 	if !matched {
 		vc.Code = ""
-		matched = cache.Get().GetJSON("vcode:change_email:"+username+":"+newEmail, &vc) && vc.Code == code
+		matched = cache.Get().GetJSON("vcode:change_email:"+username+":"+newEmail, &vc) && ctEqual(vc.Code, code)
 	}
 	if !matched {
 		if ok, _, _ := security.ConsumeRateLimit("otp_fail_chg_email", realUser+":"+newEmail, 5, 600, true); !ok {
@@ -214,7 +295,10 @@ func (s *Server) handleUserChangeEmail(w http.ResponseWriter, r *http.Request) {
 	db.Get().InvalidateUsersCache()
 
 	notice := fmt.Sprintf("您好 %s，您的账号绑定邮箱已成功更换为 %s。", realUser, newEmail)
-	go notify.NotifyUser(u, "【安全通知】账号绑定邮箱已成功修改", "<p>"+html.EscapeString(notice)+"</p>", notice)
+	go func(target models.User, body, text string) {
+		defer func() { _ = recover() }()
+		notify.NotifyUser(target, "【安全通知】账号绑定邮箱已成功修改", body, text)
+	}(u, "<p>"+html.EscapeString(notice)+"</p>", notice)
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "绑定邮箱修改成功！", "new_email": newEmail})
 }
 
@@ -237,11 +321,16 @@ func (s *Server) handleUserChangePassword(w http.ResponseWriter, r *http.Request
 		return
 	}
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	var uid int64
 	var storedHash string
-	err := d.QueryRow("SELECT id, password_hash FROM users WHERE username = ? LIMIT 1", username).Scan(&uid, &storedHash)
-	wantHash := db.HashPwd(oldPwd)
-	if err != nil || subtle.ConstantTimeCompare([]byte(storedHash), []byte(wantHash)) != 1 {
+	var status int
+	err := d.QueryRow("SELECT id, password_hash, status FROM users WHERE username = ? LIMIT 1", username).Scan(&uid, &storedHash, &status)
+	pwdOK, _ := db.VerifyPwd(oldPwd, storedHash)
+	if err != nil || status == 0 || !pwdOK {
 		if ok, _, _ := security.ConsumeRateLimit("chg_pwd_fail", acctKey, 5, 600, false); !ok {
 			security.SetCooldown("chg_pwd_lock", acctKey, 600)
 			writeRateLimit(w, "原密码连续验证错误过多，改密功能已临时锁定 10 分钟", 600, 0, 0)
@@ -250,7 +339,11 @@ func (s *Server) handleUserChangePassword(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "原旧密码验证错误"})
 		return
 	}
-	_, _ = d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", db.HashPwd(newPwd), uid)
+	if _, err := d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", db.HashPwd(newPwd), uid); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "密码更新失败，请稍后重试"})
+		return
+	}
+	common.InvalidateAdminAuthCache()
 	security.ResetRateCounter("chg_pwd_fail", acctKey, false)
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "密码修改成功，请重新登录"})
 }
@@ -258,24 +351,39 @@ func (s *Server) handleUserChangePassword(w http.ResponseWriter, r *http.Request
 func (s *Server) handleUserNotifySettings(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
 	username := strField(data, "username")
+	u, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
+		return
+	}
 	notifyType := strField(data, "notify_type")
-	if notifyType == "" {
+	if notifyType != "email" && notifyType != "serverchan" {
 		notifyType = "email"
 	}
 	scKey := strField(data, "serverchan_key")
-	_, _ = db.Get().DB().Exec("UPDATE users SET notify_type = ?, serverchan_key = ? WHERE username = ?", notifyType, scKey, username)
+	if len(scKey) > 256 {
+		scKey = scKey[:256]
+	}
+	if _, err := db.Get().DB().Exec("UPDATE users SET notify_type = ?, serverchan_key = ? WHERE id = ?", notifyType, scKey, u.ID); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "保存通知设置失败"})
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "通知偏好设置已更新"})
 }
 
 func (s *Server) handleUserTestNotify(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
 	username := strField(data, "username")
-	row := db.Get().DB().QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE username = ? LIMIT 1", username)
-	u, err := db.ScanUser(row)
-	if err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "用户不存在"})
+	u, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
 		return
 	}
+	if ok, wait := security.CheckCooldown("user_test_notify", u.Username); !ok {
+		writeRateLimit(w, fmt.Sprintf("测试通知发送过于频繁，请 %d 秒后再试", wait), wait, 0, 0)
+		return
+	}
+	security.SetCooldown("user_test_notify", u.Username, 30)
 	title := "【通知测试】Xray 节点服务消息连通性验证"
 	content := fmt.Sprintf("恭喜！您的通知通道验证成功。当前通知通道：%s。", u.NotifyType)
 	ok, msg := notify.NotifyUser(u, title, "<h3>"+html.EscapeString(title)+"</h3><p>"+html.EscapeString(content)+"</p>", content)
@@ -288,19 +396,24 @@ func (s *Server) handleUserTestNotify(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDownloadClient(w http.ResponseWriter, r *http.Request) {
 	account := strings.TrimSpace(r.URL.Query().Get("username"))
-	if account == "" {
-		w.WriteHeader(http.StatusBadRequest)
+	u, status, errMsg := verifyUserAuth(r, nil, account)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
 		return
 	}
 	// Check if a pre-packaged Windows client zip exists in /data/clients
-	safeBase := filepath.Base(account)
-	if safeBase == account && !strings.Contains(safeBase, "..") {
-		candidate := filepath.Join(config.Get().DataDir, "clients", fmt.Sprintf("v2rayN_WithCore_%s.zip", safeBase))
-		if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
-			w.Header().Set("Content-Type", "application/zip")
-			w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="v2rayN_WithCore_%s.zip"`, safeBase))
-			http.ServeFile(w, r, candidate)
-			return
+	safeBase := filepath.Base(u.Username)
+	if safeBase == u.Username && safeFileUserRe.MatchString(safeBase) && !strings.Contains(safeBase, "..") {
+		baseDir, errBase := filepath.Abs(filepath.Join(config.Get().DataDir, "clients"))
+		fileName := fmt.Sprintf("v2rayN_WithCore_%s.zip", safeBase)
+		candidate, errCand := filepath.Abs(filepath.Join(baseDir, fileName))
+		if errBase == nil && errCand == nil && strings.HasPrefix(candidate, baseDir+string(os.PathSeparator)) {
+			if fi, err := os.Stat(candidate); err == nil && !fi.IsDir() {
+				w.Header().Set("Content-Type", "application/zip")
+				w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, fileName))
+				http.ServeFile(w, r, candidate)
+				return
+			}
 		}
 	}
 	writeJSON(w, http.StatusNotImplemented, map[string]any{
@@ -331,6 +444,12 @@ func (s *Server) handleRecharge(w http.ResponseWriter, r *http.Request) {
 	ip := security.GetClientIP(r)
 	data := decodeJSON(r)
 	username := strField(data, "username")
+	authUser, status, errMsg := verifyUserAuth(r, data, username)
+	if status != http.StatusOK {
+		writeJSON(w, status, map[string]any{"code": status, "msg": errMsg})
+		return
+	}
+	username = authUser.Username
 	rawCard := strField(data, "card_code")
 	if rawCard == "" {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "请输入卡密兑换码"})
@@ -504,7 +623,10 @@ func (s *Server) handleRecharge(w http.ResponseWriter, r *http.Request) {
 		msg += fmt.Sprintf(" (跳过了 %d 张已被使用或无效的卡密)", skipped)
 	}
 
-	go notify.NotifyUser(u, "【充值成功】您的套餐配额已更新", "<p>"+html.EscapeString(msg)+"</p>", msg)
+	go func(target models.User, body, text string) {
+		defer func() { _ = recover() }()
+		notify.NotifyUser(target, "【充值成功】您的套餐配额已更新", body, text)
+	}(u, "<p>"+html.EscapeString(msg)+"</p>", msg)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":          200,
 		"msg":           msg,

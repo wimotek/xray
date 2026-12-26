@@ -26,6 +26,20 @@ func ctEqual(a, b string) bool {
 	return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
 }
 
+func extractNodeToken(r *http.Request, fallback string) string {
+	if r != nil {
+		if hdr := strings.TrimSpace(r.Header.Get("X-Node-Token")); hdr != "" {
+			return hdr
+		}
+		if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
+			if tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer ")); tok != "" {
+				return tok
+			}
+		}
+	}
+	return strings.TrimSpace(fallback)
+}
+
 func serializeAgentHealth(raw any) (string, map[string]any) {
 	m, ok := raw.(map[string]any)
 	if !ok || m == nil {
@@ -132,7 +146,9 @@ func (s *Server) handleNodeChallenge(w http.ResponseWriter, r *http.Request) {
 	}
 	nonce := "xp_chal_" + db.RandHex(16)
 	if nodeID != "" {
-		_, _ = db.Get().DB().Exec("UPDATE nodes SET last_challenge_nonce = ? WHERE node_id = ?", nonce, nodeID)
+		if d := db.Get().DB(); d != nil {
+			_, _ = d.Exec("UPDATE nodes SET last_challenge_nonce = ? WHERE node_id = ?", nonce, nodeID)
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code":            200,
@@ -220,6 +236,10 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	sourceIP := security.GetClientIP(r)
 	store := db.Get()
 	d := store.DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 
 	// Phase 1: short read outside network probe
 	existingNode, err := db.ScanNode(d.QueryRow("SELECT "+db.NodeSelectCols+" FROM nodes WHERE node_id = ? LIMIT 1", nodeID))
@@ -579,12 +599,10 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Branch: Normal heartbeat
+	// Branch: Normal heartbeat (never authenticate using the public key alone)
 	validClusterToken := strings.TrimSpace(store.GetSetting("cluster_token", ""))
-	authOK := ctEqual(clientKey, existingNode.NodeKey) ||
-		ctEqual(nodePubKey, existingNode.NodePublicKey) ||
-		ctEqual(bootstrapToken, validClusterToken) ||
-		ctEqual(clientKey, validClusterToken)
+	isClusterRecovery := ctEqual(bootstrapToken, validClusterToken) || ctEqual(clientKey, validClusterToken)
+	authOK := ctEqual(clientKey, existingNode.NodeKey) || isClusterRecovery
 	if !authOK {
 		writeJSON(w, http.StatusForbidden, map[string]any{"code": 403, "msg": "【安全拦截】节点通信凭据校验失败，拒绝服务！"})
 		return
@@ -597,7 +615,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	prevProbe := n.LastProbe
 	prevStatus := n.Status
 	prevCore := n.CoreType
-	prevHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
+	prevHy2Sig := fmt.Sprintf("%d:%d:%s:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
 
 	if n.IP == "" {
 		n.IP = saveIP
@@ -649,7 +667,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 		nextNonce, lockStatus, savePub,
 		n.CoreType, n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport, nodeID)
 
-	curHy2Sig := fmt.Sprintf("%d:%d:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
+	curHy2Sig := fmt.Sprintf("%d:%d:%s:%s:%d:%s:%s", n.Hy2Enabled, n.Hy2Port, n.Hy2SNI, n.SNI, n.Hy2Insecure, n.Hy2CertSHA256, n.Hy2Mport)
 	if prevHB <= 0 || (nowTS-prevHB) >= 90 || prevStatus != 1 || n.AgentHealth != prevHealth ||
 		n.TunnelStatus != prevTunnel || n.LastProbe != prevProbe || n.CoreType != prevCore || curHy2Sig != prevHy2Sig {
 		store.InvalidateNodesCache()
@@ -671,7 +689,7 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 	if n.NetMode == "reverse_wss" {
 		resp["tunnel_config"] = buildTunnelConfig(r, nodeID, n.TunnelUUID)
 	}
-	if n.NodeKey != "" && !ctEqual(clientKey, n.NodeKey) {
+	if isClusterRecovery && n.NodeKey != "" && !ctEqual(clientKey, n.NodeKey) {
 		resp["tofu_assigned_key"] = n.NodeKey
 	}
 	writeJSON(w, http.StatusOK, resp)
@@ -680,13 +698,18 @@ func (s *Server) handleNodeHeartbeat(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleNodeSync(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	nodeID := strings.TrimSpace(q.Get("node_id"))
-	token := strings.TrimSpace(q.Get("token"))
-	n, err := db.ScanNode(db.Get().DB().QueryRow("SELECT "+db.NodeSelectCols+" FROM nodes WHERE node_id = ? LIMIT 1", nodeID))
+	token := extractNodeToken(r, q.Get("token"))
+	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
+	n, err := db.ScanNode(d.QueryRow("SELECT "+db.NodeSelectCols+" FROM nodes WHERE node_id = ? LIMIT 1", nodeID))
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]any{"code": 403, "msg": "节点未授权"})
 		return
 	}
-	if !ctEqual(n.NodeKey, token) && n.PendingKey != "FORCE_RESYNC" {
+	if !ctEqual(n.NodeKey, token) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"code": 403, "msg": "鉴权失败"})
 		return
 	}
@@ -724,7 +747,7 @@ func (s *Server) handleNodeSync(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleNodeTraffic(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
 	nodeID := strField(data, "node_id")
-	token := strField(data, "token")
+	token := extractNodeToken(r, strField(data, "token"))
 	if nodeID == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "缺少 node_id"})
 		return
@@ -747,28 +770,55 @@ func (s *Server) handleNodeTraffic(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 	n, err := db.ScanNode(d.QueryRow("SELECT "+db.NodeSelectCols+" FROM nodes WHERE node_id = ? LIMIT 1", nodeID))
 	if err != nil {
 		writeJSON(w, http.StatusForbidden, map[string]any{"code": 403, "msg": "节点未登记"})
 		return
 	}
-	if !ctEqual(n.NodeKey, token) && n.PendingKey != "FORCE_RESYNC" {
+	if !ctEqual(n.NodeKey, token) {
 		writeJSON(w, http.StatusForbidden, map[string]any{"code": 403, "msg": "鉴权失败"})
 		return
 	}
 
 	updatedCount := 0
 	affected := make([]string, 0, len(aggregated))
-	for account, incBytes := range aggregated {
-		affected = append(affected, account)
-		incMB := math.Round(float64(incBytes)/(1024*1024)*100) / 100
-		if incMB < 0.01 {
-			incMB = 0.01
-		}
-		res, err := d.Exec("UPDATE users SET used_mb = ROUND(COALESCE(used_mb, 0) + ?, 2) WHERE email = ? OR username = ?", incMB, account, account)
-		if err == nil {
-			if aff, _ := res.RowsAffected(); aff > 0 {
-				updatedCount++
+	if len(aggregated) > 0 {
+		tx, txErr := d.Begin()
+		if txErr == nil {
+			for account, incBytes := range aggregated {
+				affected = append(affected, account)
+				incMB := math.Round(float64(incBytes)/(1024*1024)*100) / 100
+				if incMB < 0.01 {
+					incMB = 0.01
+				}
+				res, err := tx.Exec("UPDATE users SET used_mb = ROUND(COALESCE(used_mb, 0) + ?, 2) WHERE email = ? OR username = ?", incMB, account, account)
+				if err == nil {
+					if aff, _ := res.RowsAffected(); aff > 0 {
+						updatedCount++
+					}
+				}
+			}
+			if commitErr := tx.Commit(); commitErr != nil {
+				_ = tx.Rollback()
+				updatedCount = 0
+			}
+		} else {
+			for account, incBytes := range aggregated {
+				affected = append(affected, account)
+				incMB := math.Round(float64(incBytes)/(1024*1024)*100) / 100
+				if incMB < 0.01 {
+					incMB = 0.01
+				}
+				res, err := d.Exec("UPDATE users SET used_mb = ROUND(COALESCE(used_mb, 0) + ?, 2) WHERE email = ? OR username = ?", incMB, account, account)
+				if err == nil {
+					if aff, _ := res.RowsAffected(); aff > 0 {
+						updatedCount++
+					}
+				}
 			}
 		}
 	}
@@ -808,7 +858,7 @@ func (s *Server) handleGatewaySession(w http.ResponseWriter, r *http.Request) {
 	data := decodeJSON(r)
 	authHdr := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer "))
 	clusterToken := strings.TrimSpace(db.Get().GetSetting("cluster_token", ""))
-	if authHdr == "" || (!ctEqual(authHdr, clusterToken) && !strings.HasPrefix(authHdr, "api_")) {
+	if authHdr == "" || clusterToken == "" || !ctEqual(authHdr, clusterToken) {
 		if ok, _, _ := security.ConsumeRateLimit("gw_auth_fail", ip, 15, 300, true); !ok {
 			writeRateLimit(w, "网关鉴权失败次数过多，已临时限流", 300, 0, 0)
 			return
@@ -821,6 +871,10 @@ func (s *Server) handleGatewaySession(w http.ResponseWriter, r *http.Request) {
 	targetNodeID := strField(data, "node_id")
 	prefMode := strField(data, "preferred_mode")
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用"})
+		return
+	}
 	orderRand := "RANDOM()"
 	if db.Get().Dialect() == "mysql" {
 		orderRand = "RAND()"

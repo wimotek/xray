@@ -1,9 +1,11 @@
 package common
 
 import (
+	"crypto/hmac"
 	"crypto/rand"
-	"crypto/subtle"
+	"crypto/sha256"
 	"crypto/tls"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -88,8 +90,13 @@ var (
 		}
 		return m
 	}()
-	adminAuthMu    sync.RWMutex
-	adminAuthCache = map[string]time.Time{}
+	adminAuthMu     sync.RWMutex
+	adminAuthCache  = map[string]time.Time{}
+	adminCacheKey   = func() []byte {
+		b := make([]byte, 32)
+		_, _ = rand.Read(b)
+		return b
+	}()
 )
 
 func NormalizeCNBlockApps(raw string) string {
@@ -372,9 +379,13 @@ func VerifyRealitySNITarget(rawSNI, rawDest string, timeout time.Duration) map[s
 	}
 	var pubIPs []net.IP
 	for _, ip := range ips {
-		if !ip.IsPrivate() && !ip.IsLoopback() && !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsUnspecified() {
-			pubIPs = append(pubIPs, ip)
+		if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+			continue
 		}
+		if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+			continue
+		}
+		pubIPs = append(pubIPs, ip)
 	}
 	if len(pubIPs) == 0 {
 		return map[string]any{
@@ -617,9 +628,31 @@ func EvaluateNodeSubHealth(n models.Node, nowTS float64) (bool, string, string) 
 	return true, "online", "正常"
 }
 
+func adminCacheKeyFor(u, secret string) string {
+	mac := hmac.New(sha256.New, adminCacheKey)
+	_, _ = mac.Write([]byte(strings.ToLower(u)))
+	_, _ = mac.Write([]byte{0})
+	_, _ = mac.Write([]byte(secret))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func extractAdminHeaderToken(r *http.Request) string {
+	if r == nil {
+		return ""
+	}
+	if tok := strings.TrimSpace(r.Header.Get("X-User-Token")); tok != "" {
+		return tok
+	}
+	if auth := strings.TrimSpace(r.Header.Get("Authorization")); strings.HasPrefix(auth, "Bearer ") {
+		return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+	}
+	return ""
+}
+
 func CheckAdmin(r *http.Request, u, p string) bool {
 	u = strings.TrimSpace(u)
-	if u == "" || p == "" {
+	hdrToken := extractAdminHeaderToken(r)
+	if u == "" || (p == "" && hdrToken == "") {
 		return false
 	}
 	ip := security.GetClientIP(r)
@@ -629,8 +662,11 @@ func CheckAdmin(r *http.Request, u, p string) bool {
 			return false
 		}
 	}
-	wantHash := db.HashPwd(p)
-	cacheKey := u + "\x00" + wantHash
+	cacheSecret := p
+	if cacheSecret == "" {
+		cacheSecret = "tok:" + hdrToken
+	}
+	cacheKey := adminCacheKeyFor(u, cacheSecret)
 	now := time.Now()
 	adminAuthMu.RLock()
 	if exp, hit := adminAuthCache[cacheKey]; hit && now.Before(exp) {
@@ -652,9 +688,23 @@ func CheckAdmin(r *http.Request, u, p string) bool {
 	if d == nil {
 		return false
 	}
-	var role, storedHash string
-	err := d.QueryRow("SELECT role, password_hash FROM users WHERE (username = ? OR email = ?) LIMIT 1", u, u).Scan(&role, &storedHash)
-	ok := err == nil && role == "admin" && subtle.ConstantTimeCompare([]byte(storedHash), []byte(wantHash)) == 1
+	var uid int64
+	var uname, role, storedHash string
+	err := d.QueryRow("SELECT id, username, role, password_hash FROM users WHERE (username = ? OR email = ?) AND status = 1 LIMIT 1", u, u).Scan(&uid, &uname, &role, &storedHash)
+	ok := false
+	if err == nil && role == "admin" {
+		if hdrToken != "" && VerifyUserToken(hdrToken, uname, storedHash) {
+			ok = true
+		} else if p != "" {
+			matched, needsUpgrade := db.VerifyPwd(p, storedHash)
+			if matched {
+				ok = true
+				if needsUpgrade {
+					_, _ = d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", db.HashPwd(p), uid)
+				}
+			}
+		}
+	}
 	if ok {
 		adminAuthMu.Lock()
 		if len(adminAuthCache) > 128 {
@@ -678,6 +728,78 @@ func CheckAdmin(r *http.Request, u, p string) bool {
 		}
 	}
 	return ok
+}
+
+// InvalidateAdminAuthCache clears all cached admin verification entries immediately.
+func InvalidateAdminAuthCache() {
+	adminAuthMu.Lock()
+	clear(adminAuthCache)
+	adminAuthMu.Unlock()
+}
+
+var (
+	sessionSecretMu  sync.Mutex
+	sessionSecretVal string
+)
+
+func getUserSessionSecret() string {
+	sessionSecretMu.Lock()
+	defer sessionSecretMu.Unlock()
+	if sessionSecretVal != "" {
+		return sessionSecretVal
+	}
+	sec := strings.TrimSpace(db.Get().GetSetting("user_session_secret", ""))
+	if len(sec) < 32 {
+		sec = db.RandHex(32)
+		db.Get().SetSetting("user_session_secret", sec)
+	}
+	sessionSecretVal = sec
+	return sec
+}
+
+func pwdHashFingerprint(pwdHash string) string {
+	sum := sha256.Sum256([]byte(pwdHash))
+	return hex.EncodeToString(sum[:8])
+}
+
+// IssueUserToken returns a signed, stateless 7-day user session token bound to the user's current password hash.
+func IssueUserToken(username, pwdHash string) string {
+	u := strings.ToLower(strings.TrimSpace(username))
+	if u == "" || pwdHash == "" {
+		return ""
+	}
+	expHex := strconv.FormatInt(time.Now().Add(7*24*time.Hour).Unix(), 16)
+	payload := u + "|" + pwdHashFingerprint(pwdHash) + "|" + expHex
+	mac := hmac.New(sha256.New, []byte(getUserSessionSecret()))
+	_, _ = mac.Write([]byte(payload))
+	sigHex := hex.EncodeToString(mac.Sum(nil))
+	return "v1." + expHex + "." + sigHex
+}
+
+// VerifyUserToken validates the token signature, expiration, and binding to the user's active password hash.
+func VerifyUserToken(token, username, pwdHash string) bool {
+	token = strings.TrimSpace(token)
+	u := strings.ToLower(strings.TrimSpace(username))
+	if token == "" || u == "" || pwdHash == "" {
+		return false
+	}
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 || parts[0] != "v1" {
+		return false
+	}
+	expUnix, err := strconv.ParseInt(parts[1], 16, 64)
+	if err != nil || time.Now().Unix() > expUnix {
+		return false
+	}
+	gotSig, err := hex.DecodeString(parts[2])
+	if err != nil || len(gotSig) != sha256.Size {
+		return false
+	}
+	payload := u + "|" + pwdHashFingerprint(pwdHash) + "|" + parts[1]
+	mac := hmac.New(sha256.New, []byte(getUserSessionSecret()))
+	_, _ = mac.Write([]byte(payload))
+	wantSig := mac.Sum(nil)
+	return hmac.Equal(gotSig, wantSig)
 }
 
 func IsUserAllowedForNode(u models.User, n models.Node) bool {
@@ -725,6 +847,52 @@ func IsUserQuotaAndTimeValid(u models.User, nowStr string) bool {
 		}
 	}
 	return true
+}
+
+// ComputeUserEffectiveStatus computes real-time user availability status from account flags, quota, and expiration.
+func ComputeUserEffectiveStatus(u models.User, nowStr string) (isOverQuota bool, isExpired bool, effectiveStatus string) {
+	isOverQuota = u.TrafficLimitMB > 0 && u.UsedMB >= float64(u.TrafficLimitMB)
+	exp := strings.TrimSpace(u.ExpireDate)
+	if exp != "" && !strings.HasPrefix(exp, "2099") {
+		if nowStr == "" {
+			nowStr = time.Now().Format("2006-01-02 15:04:05")
+		}
+		if exp < nowStr {
+			isExpired = true
+		}
+	}
+	switch {
+	case u.Status != 1:
+		effectiveStatus = "banned"
+	case u.IsVerified != 1:
+		effectiveStatus = "unverified"
+	case isOverQuota:
+		effectiveStatus = "over_quota"
+	case isExpired:
+		effectiveStatus = "expired"
+	default:
+		effectiveStatus = "active"
+	}
+	return
+}
+
+// ExpireDateToUnix converts a stored expire_date string into Unix seconds for Subscription-Userinfo headers (0 for lifetime/empty).
+func ExpireDateToUnix(raw string) int64 {
+	s := strings.TrimSpace(raw)
+	if s == "" || strings.HasPrefix(s, "2099") {
+		return 0
+	}
+	layouts := []string{
+		"2006-01-02 15:04:05",
+		"2006-01-02T15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.ParseInLocation(layout, s, time.Local); err == nil {
+			return t.Unix()
+		}
+	}
+	return 0
 }
 
 func NormalizeExpireDate(raw string) string {

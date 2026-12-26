@@ -80,7 +80,13 @@ func (s *Server) handleAdminCertSelfSigned(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "已重新生成高兼容性 10 年期自签 TLS 证书"})
+	reloadedMsg := ""
+	if s.OnCertReload != nil {
+		if err := s.OnCertReload(); err == nil {
+			reloadedMsg = "并已热加载生效"
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "已重新生成高兼容性 10 年期自签 TLS 证书" + reloadedMsg})
 }
 
 func cacheAdminPayload() map[string]any {
@@ -311,6 +317,7 @@ func (s *Server) handleAdminBackupRestore(w http.ResponseWriter, r *http.Request
 		return
 	}
 	cache.Get().DeletePrefix("setting:")
+	common.InvalidateAdminAuthCache()
 	db.Get().InvalidateNodesCache()
 	db.Get().InvalidateUsersCache()
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": msg})
@@ -337,11 +344,11 @@ func (s *Server) handleAdminBackupDownload(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	fn := strings.TrimSpace(q.Get("filename"))
-	if !backup.IsValidFilename(fn) {
+	target, err := backup.SafePath(fn)
+	if err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]any{"code": 400, "msg": "非法文件名"})
 		return
 	}
-	target := filepath.Join(backup.Dir(), fn)
 	if _, err := os.Stat(target); err != nil {
 		writeJSON(w, http.StatusNotFound, map[string]any{"code": 404, "msg": "备份文件不存在"})
 		return
@@ -351,8 +358,11 @@ func (s *Server) handleAdminBackupDownload(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleAdminBackupUpload(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(128 << 20); err != nil {
-		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "解析上传表单失败"})
+	const maxUploadBytes int64 = 128 << 20
+	const maxJSONBackupBytes int64 = 32 << 20
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
+	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "解析上传表单失败或文件超过 128MB 上限"})
 		return
 	}
 	if !common.CheckAdmin(r, r.FormValue("admin_user"), r.FormValue("admin_pwd")) {
@@ -379,18 +389,28 @@ func (s *Server) handleAdminBackupUpload(w http.ResponseWriter, r *http.Request)
 	backup.EnsureDir()
 	safeName := fmt.Sprintf("xray_backup_%s_uploaded.%s", time.Now().Format("20060102_150405"), ext)
 	dest := filepath.Join(backup.Dir(), safeName)
-	out, err := os.Create(dest)
+	out, err := os.OpenFile(dest, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": err.Error()})
 		return
 	}
-	if _, err := io.Copy(out, file); err != nil {
+	copyLimit := maxUploadBytes
+	if ext == "json" {
+		copyLimit = maxJSONBackupBytes
+	}
+	written, err := io.Copy(out, io.LimitReader(file, copyLimit+1))
+	if err != nil {
 		_ = out.Close()
 		_ = os.Remove(dest)
 		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": err.Error()})
 		return
 	}
 	_ = out.Close()
+	if written > copyLimit {
+		_ = os.Remove(dest)
+		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": fmt.Sprintf("上传文件超过允许大小限制 (%dMB)", copyLimit>>20)})
+		return
+	}
 	if ext == "db" {
 		if err := backup.CheckSQLiteFile(dest); err != nil {
 			_ = os.Remove(dest)
@@ -400,14 +420,11 @@ func (s *Server) handleAdminBackupUpload(w http.ResponseWriter, r *http.Request)
 	} else {
 		raw, err := os.ReadFile(dest)
 		var p struct {
-			Tables struct {
-				Users []any `json:"users"`
-				Nodes []any `json:"nodes"`
-			} `json:"tables"`
+			Tables map[string]json.RawMessage `json:"tables"`
 		}
-		if err != nil || json.Unmarshal(raw, &p) != nil {
+		if err != nil || json.Unmarshal(raw, &p) != nil || len(p.Tables) == 0 {
 			_ = os.Remove(dest)
-			writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "上传的 JSON 快照结构无效"})
+			writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "上传的 JSON 快照结构无效（缺少 tables 数据段）"})
 			return
 		}
 	}

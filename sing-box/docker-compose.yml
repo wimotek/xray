@@ -33,7 +33,7 @@ services:
       # - HY2_ENABLED=true                             # 默认 true（开启双协议）
       # - HY2_PORT=443                                 # 默认跟随 PORT（443/udp 与 REALITY 443/tcp 共存）
       # - HY2_MPORT=20000-30000                        # 可选：UDP 跳跃端口范围（写入 mport=，需配合宿主机 iptables/nftables 转发）
-      # - HY2_SNI=www.bing.com                         # 默认 www.bing.com
+      # - HY2_SNI=                                     # 选填：留空默认自动对齐 REALITY 首选 SNI；仅节点挂载自有 CA 证书时填写对应域名
       # - HY2_MASQUERADE=https://www.bing.com          # 默认 https://www.bing.com
       # - HY2_UP_MBPS=100                              # 默认 0（自动 BBR）；填机房真实带宽启用 Brutal
       # - HY2_DOWN_MBPS=100                            # 默认 0（自动 BBR）；填机房真实带宽启用 Brutal

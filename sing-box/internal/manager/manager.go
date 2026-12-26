@@ -2,11 +2,11 @@ package manager
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"syscall"
@@ -14,12 +14,17 @@ import (
 )
 
 type CoreManager struct {
+	opMu         sync.Mutex
 	mu           sync.Mutex
 	coreType     string
 	binary       string
 	dataDir      string
 	configFile   string
 	cmd          *exec.Cmd
+	cmdDone      chan struct{}
+	startedAt    time.Time
+	crashStreak  int
+	nextRetryAt  time.Time
 	lastHashJSON string
 }
 
@@ -46,7 +51,13 @@ func (m *CoreManager) Status() (bool, int) {
 }
 
 func (m *CoreManager) TestConfigSyntax(cfg map[string]any) bool {
-	tmp := filepath.Join(m.dataDir, m.coreType+".preflight.json")
+	f, err := os.CreateTemp(m.dataDir, m.coreType+".preflight-*.json")
+	if err != nil {
+		fmt.Printf("[%s] 创建预检临时配置失败: %v\n", m.coreType, err)
+		return false
+	}
+	tmp := f.Name()
+	_ = f.Close()
 	defer os.Remove(tmp)
 
 	raw, err := json.MarshalIndent(cfg, "", "  ")
@@ -65,12 +76,16 @@ func (m *CoreManager) TestConfigSyntax(cfg map[string]any) bool {
 	} else {
 		args = []string{"run", "-test", "-config", tmp}
 	}
-	out, err := exec.Command(m.binary, args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, m.binary, args...).CombinedOutput()
 	if err == nil {
 		return true
 	}
 	if m.coreType == "xray" {
-		outAlt, errAlt := exec.Command(m.binary, "-test", "-config", tmp).CombinedOutput()
+		ctxAlt, cancelAlt := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancelAlt()
+		outAlt, errAlt := exec.CommandContext(ctxAlt, m.binary, "-test", "-config", tmp).CombinedOutput()
 		if errAlt == nil {
 			return true
 		}
@@ -117,6 +132,7 @@ func (m *CoreManager) ApplyConfig(cfg map[string]any) bool {
 		return false
 	}
 	if err := os.Rename(tmpWrite, m.configFile); err != nil {
+		_ = os.Remove(tmpWrite)
 		m.mu.Unlock()
 		fmt.Printf("[%s] 原子替换配置失败: %v\n", m.coreType, err)
 		return false
@@ -134,12 +150,14 @@ func (m *CoreManager) ApplyConfig(cfg map[string]any) bool {
 	return true
 }
 
-func (m *CoreManager) Start() {
+func (m *CoreManager) startLocked() {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.cmd != nil && m.cmd.Process != nil && m.cmd.ProcessState == nil {
+		m.mu.Unlock()
 		return
 	}
+	m.mu.Unlock()
+
 	if _, err := os.Stat(m.configFile); err != nil {
 		fmt.Printf("[%s] 警告: 配置文件不存在，无法启动\n", m.coreType)
 		return
@@ -157,54 +175,116 @@ func (m *CoreManager) Start() {
 		fmt.Printf("[%s] 核心启动失败: %v\n", m.coreType, err)
 		return
 	}
+	done := make(chan struct{})
+	m.mu.Lock()
 	m.cmd = cmd
+	m.cmdDone = done
+	m.startedAt = time.Now()
+	m.mu.Unlock()
 	fmt.Printf("[%s] 核心已启动，PID: %d\n", m.coreType, cmd.Process.Pid)
-	go func(c *exec.Cmd) {
+
+	go func(c *exec.Cmd, ch chan struct{}) {
 		_ = c.Wait()
 		m.mu.Lock()
 		if m.cmd == c {
 			m.cmd = nil
+			m.cmdDone = nil
 		}
 		m.mu.Unlock()
-	}(cmd)
+		close(ch)
+	}(cmd, done)
 }
 
-func (m *CoreManager) Stop() {
+func (m *CoreManager) stopLocked() {
 	m.mu.Lock()
 	cmd := m.cmd
+	done := m.cmdDone
 	m.mu.Unlock()
 	if cmd == nil || cmd.Process == nil {
 		return
 	}
 	_ = cmd.Process.Signal(syscall.SIGTERM)
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		m.mu.Lock()
-		alive := m.cmd == cmd
-		m.mu.Unlock()
-		if !alive {
+	if done != nil {
+		select {
+		case <-done:
 			return
+		case <-time.After(5 * time.Second):
 		}
-		time.Sleep(100 * time.Millisecond)
+	} else {
+		time.Sleep(300 * time.Millisecond)
 	}
 	_ = cmd.Process.Kill()
-	time.Sleep(200 * time.Millisecond)
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	} else {
+		time.Sleep(200 * time.Millisecond)
+	}
 	m.mu.Lock()
 	if m.cmd == cmd {
 		m.cmd = nil
+		m.cmdDone = nil
 	}
 	m.mu.Unlock()
 }
 
+func (m *CoreManager) Start() {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.crashStreak = 0
+	m.nextRetryAt = time.Time{}
+	m.startLocked()
+}
+
+func (m *CoreManager) Stop() {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.stopLocked()
+}
+
 func (m *CoreManager) Restart() {
-	m.Stop()
-	m.Start()
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+	m.stopLocked()
+	m.crashStreak = 0
+	m.nextRetryAt = time.Time{}
+	m.startLocked()
 }
 
 func (m *CoreManager) PollWatchdog() {
+	m.opMu.Lock()
+	defer m.opMu.Unlock()
+
 	alive, _ := m.Status()
-	if !alive {
-		fmt.Printf("[Watchdog] 发现 %s 核心脱机，看门狗秒级拉起恢复...\n", m.coreType)
-		m.Start()
+	if alive {
+		m.mu.Lock()
+		uptime := time.Since(m.startedAt)
+		m.mu.Unlock()
+		if uptime >= 30*time.Second && m.crashStreak > 0 {
+			m.crashStreak = 0
+			m.nextRetryAt = time.Time{}
+		}
+		return
 	}
+
+	now := time.Now()
+	if !m.nextRetryAt.IsZero() && now.Before(m.nextRetryAt) {
+		return
+	}
+
+	m.crashStreak++
+	backoff := 2 * time.Second
+	switch {
+	case m.crashStreak >= 4:
+		backoff = 30 * time.Second
+	case m.crashStreak == 3:
+		backoff = 10 * time.Second
+	case m.crashStreak == 2:
+		backoff = 5 * time.Second
+	}
+	m.nextRetryAt = now.Add(backoff)
+	fmt.Printf("[Watchdog] 发现 %s 核心脱机，看门狗拉起恢复 (第 %d 次重试)...\n", m.coreType, m.crashStreak)
+	m.startLocked()
 }

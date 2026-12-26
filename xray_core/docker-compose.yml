@@ -23,7 +23,7 @@ services:
       # - CN_BLOCK_DOMAINS=                            # 可选：精细禁用的国内域名后缀（逗号分隔，如 example.cn,myapi.cn）
       # - HY2_ENABLED=true                             # 默认关闭（Hub 后台可随时开启 Xray 原生 Hysteria2 UDP/QUIC）
       # - HY2_PORT=443                                 # 默认跟随 PORT
-      # - HY2_SNI=www.bing.com                         # Hysteria2 TLS SNI
+      # - HY2_SNI=                                     # 选填：留空默认自动对齐 REALITY 首选 SNI；仅节点挂载自有 CA 证书时填写对应域名
       # - HY2_MPORT=20000-30000                        # 可选：UDP 跳跃端口段（需宿主机配置 iptables/nftables 转发）
       # - LOG_LEVEL=warning                            # debug / info / warning / error / none
       # - NET_MODE=auto                                # 默认 auto（Hub 拨测裁决），可选 direct / reverse_wss

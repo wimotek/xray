@@ -1089,7 +1089,7 @@ docker run -d -p 3000:8443 \
     <div v-if="showRestoreModal" class="modal-backdrop" @click="showRestoreModal = false">
       <div class="cyber-modal" style="max-width: 520px; text-align: left;" @click.stop>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-          <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: #f8fafc; display: flex; align-items: center; gap: 8px;">
+          <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
             <span style="color: #fbbf24;">⚠️</span> 数据库灾难恢复确认
           </h3>
           <button class="modal-close-btn" @click="showRestoreModal = false" title="关闭">✕</button>
@@ -2130,8 +2130,8 @@ const triggerManualTask = async () => {
   display: block;
   padding: 14px;
   border-radius: 8px;
-  border: 1px solid #1e293b;
-  background: #0f172a;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
   cursor: pointer;
   transition: all 0.2s;
 }
@@ -2139,19 +2139,18 @@ const triggerManualTask = async () => {
   display: none;
 }
 .cache-engine-card.selected {
-  border-color: #38bdf8;
-  background: rgba(14, 165, 233, 0.12);
-  box-shadow: 0 0 14px rgba(56, 189, 248, 0.18);
+  border-color: var(--accent);
+  background: var(--accent-soft);
 }
 .cache-engine-title {
   font-size: 13px;
   font-weight: 700;
-  color: #f8fafc;
+  color: var(--text-primary);
   margin-bottom: 4px;
 }
 .cache-engine-desc {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   line-height: 1.5;
 }
 

@@ -27,10 +27,13 @@ import (
 )
 
 type certReloader struct {
-	mu       sync.RWMutex
-	certPath string
-	keyPath  string
-	cert     *tls.Certificate
+	mu          sync.RWMutex
+	certPath    string
+	keyPath     string
+	cert        *tls.Certificate
+	certModTime time.Time
+	keyModTime  time.Time
+	lastCheck   time.Time
 }
 
 func newCertReloader(certPath, keyPath string) (*certReloader, error) {
@@ -46,13 +49,57 @@ func (cr *certReloader) reload() error {
 	if err != nil {
 		return err
 	}
+	var cMod, kMod time.Time
+	if st, err := os.Stat(cr.certPath); err == nil {
+		cMod = st.ModTime()
+	}
+	if st, err := os.Stat(cr.keyPath); err == nil {
+		kMod = st.ModTime()
+	}
 	cr.mu.Lock()
 	cr.cert = &kp
+	cr.certModTime = cMod
+	cr.keyModTime = kMod
+	cr.lastCheck = time.Now()
 	cr.mu.Unlock()
 	return nil
 }
 
+func (cr *certReloader) maybeAutoReload() {
+	now := time.Now()
+	cr.mu.RLock()
+	shouldCheck := now.Sub(cr.lastCheck) >= 15*time.Second
+	prevC, prevK := cr.certModTime, cr.keyModTime
+	cr.mu.RUnlock()
+	if !shouldCheck {
+		return
+	}
+	cSt, errC := os.Stat(cr.certPath)
+	kSt, errK := os.Stat(cr.keyPath)
+	if errC != nil || errK != nil {
+		cr.mu.Lock()
+		cr.lastCheck = now
+		cr.mu.Unlock()
+		return
+	}
+	if cSt.ModTime().Equal(prevC) && kSt.ModTime().Equal(prevK) {
+		cr.mu.Lock()
+		cr.lastCheck = now
+		cr.mu.Unlock()
+		return
+	}
+	if err := cr.reload(); err != nil {
+		log.Printf("[TLS] Auto cert reload failed: %v", err)
+		cr.mu.Lock()
+		cr.lastCheck = now
+		cr.mu.Unlock()
+	} else {
+		log.Printf("[TLS] Detected updated TLS certificate on disk and reloaded automatically")
+	}
+}
+
 func (cr *certReloader) getCertificate(_ *tls.ClientHelloInfo) (*tls.Certificate, error) {
+	cr.maybeAutoReload()
 	cr.mu.RLock()
 	defer cr.mu.RUnlock()
 	if cr.cert == nil {
@@ -138,6 +185,7 @@ func main() {
 		if err != nil {
 			log.Fatalf("[TLS] Failed to load TLS key pair: %v", err)
 		}
+		srv.OnCertReload = reloader.reload
 		httpSrv.TLSConfig = &tls.Config{
 			MinVersion:     tls.VersionTLS12,
 			GetCertificate: reloader.getCertificate,

@@ -2,8 +2,8 @@ package server
 
 import (
 	"crypto/rand"
-	"crypto/subtle"
 	"fmt"
+	"html"
 	"math/big"
 	"net/http"
 	"regexp"
@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"wimotek/hub-go/internal/cache"
+	"wimotek/hub-go/internal/common"
 	"wimotek/hub-go/internal/config"
 	"wimotek/hub-go/internal/db"
 	"wimotek/hub-go/internal/notify"
@@ -23,12 +24,12 @@ var (
 	usernameRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{2,64}$`)
 )
 
-func gen6DigitCode() string {
+func gen6DigitCode() (string, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(900000))
 	if err != nil {
-		return "123456"
+		return "", err
 	}
-	return fmt.Sprintf("%06d", 100000+n.Int64())
+	return fmt.Sprintf("%06d", 100000+n.Int64()), nil
 }
 
 func (s *Server) handleCaptcha(w http.ResponseWriter, _ *http.Request) {
@@ -59,10 +60,17 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	row := d.QueryRow("SELECT "+db.UserSelectCols+" FROM users WHERE (username = ? OR email = ?) LIMIT 1", account, account)
 	u, err := db.ScanUser(row)
-	wantHash := db.HashPwd(pwd)
-	if err != nil || subtle.ConstantTimeCompare([]byte(u.PasswordHash), []byte(wantHash)) != 1 {
+	pwdOK, needsUpgrade := false, false
+	if err == nil {
+		pwdOK, needsUpgrade = db.VerifyPwd(pwd, u.PasswordHash)
+	}
+	if err != nil || !pwdOK {
 		if allowed, _, _ := security.ConsumeRateLimit("login_acct_fail", acctKey, 8, 900, false); !allowed {
 			security.SetCooldown("login_acct_lock", acctKey, 900)
 			writeRateLimit(w, "连续登录密码错误次数过多，该账号已临时安全锁定 15 分钟", 900, 0, 0)
@@ -74,6 +82,13 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if u.Status == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "该账号已被管理员封禁停用"})
 		return
+	}
+	if needsUpgrade {
+		upgraded := db.HashPwd(pwd)
+		if _, uerr := d.Exec("UPDATE users SET password_hash = ? WHERE id = ?", upgraded, u.ID); uerr == nil {
+			u.PasswordHash = upgraded
+			common.InvalidateAdminAuthCache()
+		}
 	}
 	if u.IsVerified == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "账号尚未通过邮箱激活验证"})
@@ -97,10 +112,14 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 	if notifyType == "" {
 		notifyType = "email"
 	}
+	isOverQuota, isExpired, effectiveStatus := common.ComputeUserEffectiveStatus(u, time.Now().Format("2006-01-02 15:04:05"))
 	writeJSON(w, http.StatusOK, map[string]any{
-		"code": 200,
+		"code":       200,
+		"user_token": common.IssueUserToken(u.Username, u.PasswordHash),
 		"data": map[string]any{
 			"username": u.Username, "email": u.Email, "role": u.Role, "uuid": u.UUID,
+			"status": u.Status, "is_over_quota": isOverQuota, "is_expired": isExpired,
+			"effective_status": effectiveStatus,
 			"used_mb": float64(int(u.UsedMB*100+0.5)) / 100.0, "limit_mb": u.TrafficLimitMB,
 			"expire_date": u.ExpireDate, "is_monthly": u.IsMonthly, "reset_day": resetDay,
 			"user_group": u.UserGroup, "sub_url": subURL, "nodes": nodesData,
@@ -148,13 +167,22 @@ func (s *Server) handleSendRegisterCode(w http.ResponseWriter, r *http.Request) 
 		writeRateLimit(w, "该邮箱今日接收验证码次数已达上限，请明天再试", 3600, 0, 0)
 		return
 	}
+	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	var cnt int
-	_ = db.Get().DB().QueryRow("SELECT COUNT(*) FROM users WHERE email = ?", email).Scan(&cnt)
+	_ = d.QueryRow("SELECT COUNT(*) FROM users WHERE email = ?", email).Scan(&cnt)
 	if cnt > 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "该邮箱已被注册"})
 		return
 	}
-	code := gen6DigitCode()
+	code, err := gen6DigitCode()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "生成安全验证码失败，请稍后重试"})
+		return
+	}
 	security.SetCooldown("reg_email", email, 60)
 	_ = cache.Get().SetJSON("vcode:register:"+email, map[string]string{"code": code}, 600)
 	security.ResetRateCounter("otp_fail_reg", email, true)
@@ -205,7 +233,7 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	var vc struct {
 		Code string `json:"code"`
 	}
-	if !cache.Get().GetJSON("vcode:register:"+email, &vc) || vc.Code != code {
+	if !cache.Get().GetJSON("vcode:register:"+email, &vc) || !ctEqual(vc.Code, code) {
 		if ok, _, _ := security.ConsumeRateLimit("otp_fail_reg", email, 5, 600, true); !ok {
 			cache.Get().Delete("vcode:register:" + email)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "验证码错误次数过多，已自动失效，请重新获取"})
@@ -235,6 +263,10 @@ func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := store.DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	tx, err := d.Begin()
 	if err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": err.Error()})
@@ -345,17 +377,26 @@ func (s *Server) handleSendResetCode(w http.ResponseWriter, r *http.Request) {
 		writeRateLimit(w, "该邮箱今日接收验证码次数已达上限，请明天再试", 3600, 0, 0)
 		return
 	}
+	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
 	var uname string
-	if err := db.Get().DB().QueryRow("SELECT username FROM users WHERE email = ? LIMIT 1", email).Scan(&uname); err != nil {
+	if err := d.QueryRow("SELECT username FROM users WHERE email = ? LIMIT 1", email).Scan(&uname); err != nil {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 404, "msg": "该邮箱尚未绑定任何账号"})
 		return
 	}
-	code := gen6DigitCode()
+	code, err := gen6DigitCode()
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "生成安全验证码失败，请稍后重试"})
+		return
+	}
 	security.SetCooldown("reset_email", email, 60)
 	_ = cache.Get().SetJSON("vcode:reset:"+email, map[string]string{"code": code}, 600)
 	security.ResetRateCounter("otp_fail_reset", email, true)
 
-	body := fmt.Sprintf(`<div style="font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:25px;border-radius:8px;"><h2 style="color:#38bdf8;">🔐 Xray Reality 密码重置验证</h2><p>您好 <b>%s</b>！您的重置验证码为：<b style="font-size:24px;color:#f59e0b;letter-spacing:2px;">%s</b></p></div>`, uname, code)
+	body := fmt.Sprintf(`<div style="font-family:sans-serif;background:#0f172a;color:#f8fafc;padding:25px;border-radius:8px;"><h2 style="color:#38bdf8;">🔐 Xray Reality 密码重置验证</h2><p>您好 <b>%s</b>！您的重置验证码为：<b style="font-size:24px;color:#f59e0b;letter-spacing:2px;">%s</b></p></div>`, html.EscapeString(uname), code)
 	if ok, msg := notify.SendSMTPEmail(email, "【Xray】找回登录密码验证码", body); !ok {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": msg})
 		return
@@ -385,7 +426,7 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 	var vc struct {
 		Code string `json:"code"`
 	}
-	if !cache.Get().GetJSON("vcode:reset:"+email, &vc) || vc.Code != code {
+	if !cache.Get().GetJSON("vcode:reset:"+email, &vc) || !ctEqual(vc.Code, code) {
 		if ok, _, _ := security.ConsumeRateLimit("otp_fail_reset", email, 5, 600, true); !ok {
 			cache.Get().Delete("vcode:reset:" + email)
 			writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "验证码错误次数过多，已自动失效，请重新获取"})
@@ -394,7 +435,13 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"code": 400, "msg": "验证码错误或已失效"})
 		return
 	}
-	_, _ = db.Get().DB().Exec("UPDATE users SET password_hash = ? WHERE email = ?", db.HashPwd(newPwd), email)
+	d := db.Get().DB()
+	if d == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
+		return
+	}
+	_, _ = d.Exec("UPDATE users SET password_hash = ? WHERE email = ?", db.HashPwd(newPwd), email)
+	common.InvalidateAdminAuthCache()
 	cache.Get().Delete("vcode:reset:" + email)
 	security.ResetRateCounter("otp_fail_reset", email, true)
 	security.ResetRateCounter("login_acct_fail", email, false)

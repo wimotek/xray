@@ -79,40 +79,42 @@ func (s *Supervisor) Stop() {
 	}
 }
 
-func (s *Supervisor) buildEndpoint() (string, string, bool, string, error) {
+func (s *Supervisor) buildEndpoint() (string, string, string, bool, string, error) {
 	u, err := url.Parse(s.PanelURL)
 	if err != nil {
-		return "", "", false, "", err
+		return "", "", "", false, "", err
 	}
 	if u.Scheme == "" {
 		u, err = url.Parse("https://" + s.PanelURL)
 		if err != nil {
-			return "", "", false, "", err
+			return "", "", "", false, "", err
 		}
 	}
 	useTLS := u.Scheme == "https" || u.Scheme == "wss"
-	host := u.Host
-	if !strings.Contains(host, ":") {
+	hostname := u.Hostname()
+	port := u.Port()
+	if port == "" {
 		if useTLS {
-			host += ":443"
+			port = "443"
 		} else {
-			host += ":80"
+			port = "80"
 		}
 	}
+	addr := net.JoinHostPort(hostname, port)
 	path := fmt.Sprintf("/api/tunnel/bridge/%s", s.NodeID)
-	return host, u.Host, useTLS, path, nil
+	return addr, u.Host, hostname, useTLS, path, nil
 }
 
 func (s *Supervisor) dialWS(ctx context.Context) (net.Conn, *bufio.Reader, error) {
-	addr, hostHeader, useTLS, path, err := s.buildEndpoint()
+	addr, hostHeader, serverName, useTLS, path, err := s.buildEndpoint()
 	if err != nil {
 		return nil, nil, err
 	}
-	dialer := &net.Dialer{Timeout: 10 * time.Second}
+	dialer := &net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}
 	var conn net.Conn
 	if useTLS {
 		tlsCfg := &tls.Config{
-			ServerName:         strings.Split(hostHeader, ":")[0],
+			ServerName:         serverName,
 			InsecureSkipVerify: true,
 		}
 		if len(s.CertPinSHA256) == 64 {
@@ -127,13 +129,15 @@ func (s *Supervisor) dialWS(ctx context.Context) (net.Conn, *bufio.Reader, error
 				return nil
 			}
 		}
-		conn, err = tls.DialWithDialer(dialer, "tcp", addr, tlsCfg)
+		tlsDialer := &tls.Dialer{NetDialer: dialer, Config: tlsCfg}
+		conn, err = tlsDialer.DialContext(ctx, "tcp", addr)
 	} else {
 		conn, err = dialer.DialContext(ctx, "tcp", addr)
 	}
 	if err != nil {
 		return nil, nil, err
 	}
+	_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
 
 	var keyBytes [16]byte
 	_, _ = rand.Read(keyBytes[:])
@@ -165,6 +169,7 @@ func (s *Supervisor) dialWS(ctx context.Context) (net.Conn, *bufio.Reader, error
 		conn.Close()
 		return nil, nil, errors.New("invalid Sec-WebSocket-Accept")
 	}
+	_ = conn.SetDeadline(time.Time{})
 	return conn, br, nil
 }
 
@@ -336,6 +341,7 @@ func (s *Supervisor) loop(ctx context.Context) {
 		func() {
 			defer closeOnce()
 			for {
+				_ = wsConn.SetReadDeadline(time.Now().Add(60 * time.Second))
 				opcode, payload, rerr := readWSFrame(br)
 				if rerr != nil {
 					return

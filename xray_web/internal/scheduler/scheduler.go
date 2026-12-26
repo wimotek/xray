@@ -83,7 +83,20 @@ func RunScheduledCheck(force bool) (int, int, string) {
 		}
 		if u.TrafficLimitMB > 0 {
 			pct := (u.UsedMB / float64(u.TrafficLimitMB)) * 100.0
-			if pct >= float64(trafficThreshold) {
+			if pct >= 100.0 {
+				ek := fmt.Sprintf("traffic_exhausted_%d", u.TrafficLimitMB)
+				if u.IsMonthly == 1 {
+					ek = fmt.Sprintf("traffic_exhausted_%s_%d", curYM, u.TrafficLimitMB)
+				}
+				if force || !existingLogs[u.Username+"\x00"+ek] {
+					title := "【流量已用尽】您的节点服务已自动暂停"
+					msg := fmt.Sprintf("您好 %s，当前已用流量 %.1fMB 已达到配额上限 %dMB，节点接入与订阅已自动暂停。充值或联系管理员增加流量后将自动恢复。", u.Username, u.UsedMB, u.TrafficLimitMB)
+					if ok, _ := notify.NotifyUser(u, title, "<h3>"+title+"</h3><p>"+msg+"</p>", msg); ok {
+						trafficSent++
+						_, _ = d.Exec("INSERT INTO notify_logs (username, warn_type, sent_date) VALUES (?, ?, ?)", u.Username, ek, nowStr)
+					}
+				}
+			} else if pct >= float64(trafficThreshold) {
 				wk := fmt.Sprintf("traffic_warn_%d", u.TrafficLimitMB)
 				if u.IsMonthly == 1 {
 					wk = fmt.Sprintf("traffic_warn_%s_%d", curYM, u.TrafficLimitMB)
@@ -206,6 +219,24 @@ func checkAutoBackup() {
 	}
 }
 
+func pruneHistoricalLogs() {
+	d := db.Get().DB()
+	if d == nil {
+		return
+	}
+	// Keep the latest 5,000 audit_logs entries and prune notify_logs older than 180 days.
+	var cutoffID int64
+	if err := d.QueryRow("SELECT id FROM audit_logs ORDER BY id DESC LIMIT 1 OFFSET 5000").Scan(&cutoffID); err == nil && cutoffID > 0 {
+		if res, err2 := d.Exec("DELETE FROM audit_logs WHERE id <= ?", cutoffID); err2 == nil {
+			if n, _ := res.RowsAffected(); n > 0 {
+				log.Printf("[Scheduler] 已自动归档清理 %d 条历史审计日志", n)
+			}
+		}
+	}
+	cutoffDate := time.Now().AddDate(0, 0, -180).Format("2006-01-02 15:04:05")
+	_, _ = d.Exec("DELETE FROM notify_logs WHERE sent_date != '' AND sent_date < ?", cutoffDate)
+}
+
 func Start(stop <-chan struct{}) {
 	go func() {
 		select {
@@ -219,6 +250,7 @@ func Start(stop <-chan struct{}) {
 			RunScheduledCheck(false)
 			checkAutoBackup()
 			cache.Get().CleanupExpiredSQL()
+			pruneHistoricalLogs()
 			select {
 			case <-ticker.C:
 			case <-stop:

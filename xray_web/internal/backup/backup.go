@@ -58,6 +58,41 @@ func IsValidFilename(name string) bool {
 	return strings.HasPrefix(base, "xray_backup_") && (strings.HasSuffix(base, ".db") || strings.HasSuffix(base, ".json"))
 }
 
+// SafePath validates filename and confirms the resolved path stays strictly inside the backup directory.
+func SafePath(filename string) (string, error) {
+	if !IsValidFilename(filename) {
+		return "", fmt.Errorf("非法备份文件名")
+	}
+	baseDir, err := filepath.Abs(Dir())
+	if err != nil {
+		return "", err
+	}
+	target, err := filepath.Abs(filepath.Join(baseDir, filename))
+	if err != nil {
+		return "", err
+	}
+	if !strings.HasPrefix(target, baseDir+string(os.PathSeparator)) {
+		return "", fmt.Errorf("非法备份路径")
+	}
+	return target, nil
+}
+
+func sanitizeTag(raw string) string {
+	var b strings.Builder
+	for _, ch := range strings.TrimSpace(raw) {
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' {
+			b.WriteRune(ch)
+			if b.Len() >= 32 {
+				break
+			}
+		}
+	}
+	if b.Len() == 0 {
+		return "manual"
+	}
+	return b.String()
+}
+
 func List() []Info {
 	EnsureDir()
 	entries, err := os.ReadDir(Dir())
@@ -106,9 +141,7 @@ func Prune(maxKeep int) int {
 
 func Create(tag string) (bool, string, Info) {
 	EnsureDir()
-	if tag == "" {
-		tag = "manual"
-	}
+	tag = sanitizeTag(tag)
 	ts := time.Now().Format("20060102_150405")
 	store := db.Get()
 	if store.Dialect() == "mysql" {
@@ -145,6 +178,7 @@ func Create(tag string) (bool, string, Info) {
 		_ = os.Remove(dest)
 		return false, fmt.Sprintf("SQLite 热备份失败: %v", err), Info{}
 	}
+	_ = os.Chmod(dest, 0o600)
 	fi, err := os.Stat(dest)
 	if err != nil {
 		return false, "备份完成但未找到目标文件", Info{}
@@ -246,10 +280,10 @@ func CheckSQLiteFile(path string) error {
 
 func Restore(filename string) (bool, string) {
 	EnsureDir()
-	if !IsValidFilename(filename) {
+	src, err := SafePath(filename)
+	if err != nil {
 		return false, "非法备份文件名"
 	}
-	src := filepath.Join(Dir(), filename)
 	if _, err := os.Stat(src); err != nil {
 		return false, "备份快照不存在: " + filename
 	}
@@ -378,10 +412,10 @@ func restoreJSONSnapshot(src string) (bool, string) {
 }
 
 func Delete(filename string) (bool, string) {
-	if !IsValidFilename(filename) {
+	target, err := SafePath(filename)
+	if err != nil {
 		return false, "非法备份文件名"
 	}
-	target := filepath.Join(Dir(), filename)
 	if _, err := os.Stat(target); err != nil {
 		return false, "目标备份文件不存在"
 	}
@@ -397,7 +431,7 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
 	}

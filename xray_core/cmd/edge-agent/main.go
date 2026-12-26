@@ -92,7 +92,11 @@ func (a *App) printBanner() {
 	}
 	hy2Desc := "关闭"
 	if a.cfg.Hy2Enabled {
-		hy2Desc = fmt.Sprintf("开启 (UDP:%d%s, SNI:%s, insecure=%v)", a.cfg.Hy2Port, mportDesc, a.cfg.Hy2SNI, a.cfg.Hy2Insecure)
+		sniDesc := a.cfg.EffectiveHy2SNI()
+		if strings.TrimSpace(a.cfg.Hy2SNI) == "" {
+			sniDesc += " (自动对齐 REALITY)"
+		}
+		hy2Desc = fmt.Sprintf("开启 (UDP:%d%s, SNI:%s, insecure=%v)", a.cfg.Hy2Port, mportDesc, sniDesc, a.cfg.Hy2Insecure)
 	}
 	listenDesc := a.listenAddr + " (仅 IPv4)"
 	if a.listenAddr == "::" {
@@ -132,27 +136,29 @@ func (a *App) ensureHy2Certs() {
 	if a.netMode != "direct" || !a.cfg.Hy2Enabled || a.cfg.Hy2Port <= 0 {
 		return
 	}
+	effSNI := a.cfg.EffectiveHy2SNI()
+	hasCustomCert := a.cfg.Hy2CertPath != "" && a.cfg.Hy2KeyPath != ""
 	certPath, keyPath := a.cfg.EffectiveHy2CertPaths()
-	if fileExists(certPath) && fileExists(keyPath) {
-		a.hy2CertPath, a.hy2KeyPath = certPath, keyPath
-		a.hy2CertSHA256 = keys.ComputeCertSHA256(certPath)
-		return
-	}
-	if a.cfg.Hy2CertPath != "" && a.cfg.Hy2KeyPath != "" {
-		fmt.Printf("[%s] ⚠️ 自定义 Hysteria2 证书不存在 (%s / %s)，自动回退生成自签证书\n", a.cfg.CoreType, certPath, keyPath)
-		certPath, keyPath = a.cfg.AutoHy2CertFile, a.cfg.AutoHy2KeyFile
-		a.cfg.Hy2Insecure = true
-		if fileExists(certPath) && fileExists(keyPath) {
+	if hasCustomCert {
+		if fileExists(certPath) && fileExists(keyPath) && keys.IsCertValid(certPath, keyPath) {
 			a.hy2CertPath, a.hy2KeyPath = certPath, keyPath
 			a.hy2CertSHA256 = keys.ComputeCertSHA256(certPath)
 			return
 		}
+		fmt.Printf("[%s] ⚠️ 自定义 Hysteria2 证书缺失、损坏或已临期 (%s / %s)，自动回退生成自签证书\n", a.cfg.CoreType, certPath, keyPath)
+		certPath, keyPath = a.cfg.AutoHy2CertFile, a.cfg.AutoHy2KeyFile
+		a.cfg.Hy2Insecure = true
 	}
-	if err := keys.GenerateSelfSignedCert(a.cfg.Hy2SNI, certPath, keyPath, 3650); err != nil {
+	if fileExists(certPath) && fileExists(keyPath) && keys.IsCertValidForHost(certPath, keyPath, effSNI) {
+		a.hy2CertPath, a.hy2KeyPath = certPath, keyPath
+		a.hy2CertSHA256 = keys.ComputeCertSHA256(certPath)
+		return
+	}
+	if err := keys.GenerateSelfSignedCert(effSNI, certPath, keyPath, 3650); err != nil {
 		fmt.Printf("[%s] ❌ 生成 Hysteria2 自签证书失败: %v\n", a.cfg.CoreType, err)
 		return
 	}
-	fmt.Printf("[%s] 🔐 已自动生成 Hysteria2 ECDSA TLS 自签证书 (SNI: %s)\n", a.cfg.CoreType, a.cfg.Hy2SNI)
+	fmt.Printf("[%s] 🔐 已自动生成 Hysteria2 ECDSA TLS 自签证书 (SNI: %s)\n", a.cfg.CoreType, effSNI)
 	a.hy2CertPath, a.hy2KeyPath = certPath, keyPath
 	a.hy2CertSHA256 = keys.ComputeCertSHA256(certPath)
 }
@@ -208,11 +214,12 @@ func (a *App) writeStandaloneInfo() {
 		if a.cfg.Hy2Mport != "" {
 			mportQ = "&mport=" + a.cfg.Hy2Mport
 		}
+		effHy2SNI := a.cfg.EffectiveHy2SNI()
 		var hy2Link string
 		if a.cfg.Hy2Insecure && len(a.hy2CertSHA256) == 64 {
 			hy2Link = fmt.Sprintf(
 				"hysteria2://%s@%s:%d?sni=%s%s&pinSHA256=%s&insecure=0#%s-Hy2-Standalone",
-				uid, a.extIP, a.cfg.Hy2Port, url.QueryEscape(a.cfg.Hy2SNI), mportQ, a.hy2CertSHA256, a.cfg.CoreType,
+				uid, a.extIP, a.cfg.Hy2Port, url.QueryEscape(effHy2SNI), mportQ, a.hy2CertSHA256, a.cfg.CoreType,
 			)
 		} else {
 			ins := 0
@@ -221,7 +228,7 @@ func (a *App) writeStandaloneInfo() {
 			}
 			hy2Link = fmt.Sprintf(
 				"hysteria2://%s@%s:%d?sni=%s%s&insecure=%d#%s-Hy2-Standalone",
-				uid, a.extIP, a.cfg.Hy2Port, url.QueryEscape(a.cfg.Hy2SNI), mportQ, ins, a.cfg.CoreType,
+				uid, a.extIP, a.cfg.Hy2Port, url.QueryEscape(effHy2SNI), mportQ, ins, a.cfg.CoreType,
 			)
 		}
 		hy2Section = fmt.Sprintf("\nHysteria2 导入链接:\n%s\n", hy2Link)
@@ -356,6 +363,12 @@ func (a *App) syncLoop() {
 			}
 
 			if nodeCfg != nil {
+				prevHy2En := a.cfg.Hy2Enabled
+				prevHy2Port := a.cfg.Hy2Port
+				prevHy2SNI := a.cfg.Hy2SNI
+				prevEffHy2SNI := a.cfg.EffectiveHy2SNI()
+				prevHy2Mport := a.cfg.Hy2Mport
+				prevHy2Pin := a.hy2CertSHA256
 				if p := intFromMap(nodeCfg, "port", 0); p > 0 {
 					a.cfg.Port = p
 				}
@@ -383,8 +396,10 @@ func (a *App) syncLoop() {
 				if p := intFromMap(nodeCfg, "hy2_port", 0); p > 0 {
 					a.cfg.Hy2Port = p
 				}
-				if s, ok := nodeCfg["hy2_sni"].(string); ok && strings.TrimSpace(s) != "" {
-					a.cfg.Hy2SNI = strings.TrimSpace(s)
+				if v, ok := nodeCfg["hy2_sni"]; ok && v != nil {
+					if s, ok := v.(string); ok {
+						a.cfg.Hy2SNI = strings.TrimSpace(s)
+					}
 				}
 				if v, ok := nodeCfg["hy2_mport"]; ok && v != nil {
 					a.cfg.Hy2Mport = strings.TrimSpace(fmt.Sprint(v))
@@ -405,6 +420,9 @@ func (a *App) syncLoop() {
 					a.clients = syncResp.Users
 				}
 				applied := a.coreMgr.ApplyConfig(a.buildConfig(false, sid))
+				hy2Changed := prevHy2En != a.cfg.Hy2Enabled || prevHy2Port != a.cfg.Hy2Port ||
+					prevHy2SNI != a.cfg.Hy2SNI || prevEffHy2SNI != a.cfg.EffectiveHy2SNI() ||
+					prevHy2Mport != a.cfg.Hy2Mport || prevHy2Pin != a.hy2CertSHA256
 				if applied || modeChanged {
 					hy2Info := "Hy2=关闭"
 					if a.netMode == "direct" && a.cfg.Hy2Enabled {
@@ -421,6 +439,32 @@ func (a *App) syncLoop() {
 					}
 					fmt.Printf("[HubSync] ✅ 同步最新网络策略 (模式:%s, TCP:%d, dest:%s, %s, %s, 用户数:%d)\n",
 						a.netMode, a.cfg.Port, a.cfg.Dest, hy2Info, cnInfo, len(a.clients))
+				}
+				if hy2Changed || modeChanged {
+					time.Sleep(1500 * time.Millisecond)
+					_, _ = a.hubClient.SendHeartbeat(hub.HeartbeatParams{
+						NetMode:        a.netMode,
+						PreferredMode:  a.cfg.NetMode,
+						IP:             a.extIP,
+						IPv4:           a.extIPv4,
+						IPv6:           a.extIPv6,
+						Port:           a.cfg.Port,
+						Dest:           a.cfg.Dest,
+						SNI:            a.cfg.FirstServerName(),
+						ServerNames:    a.cfg.ServerNames,
+						PBK:            a.pubKey,
+						SID:            a.shortID,
+						BlockCN:        a.cfg.BlockCN,
+						CNBlockApps:    a.cfg.CNBlockApps,
+						CNBlockDomains: a.cfg.CNBlockDomains,
+						Hy2Enabled:     a.cfg.Hy2Enabled,
+						Hy2Port:        a.cfg.Hy2Port,
+						Hy2SNI:         a.cfg.Hy2SNI,
+						Hy2Mport:       a.cfg.Hy2Mport,
+						Hy2Insecure:    a.cfg.Hy2Insecure,
+						Hy2CertSHA256:  a.hy2CertSHA256,
+						Health:         a.evaluateHealth(),
+					})
 				}
 			} else if modeChanged {
 				a.coreMgr.ApplyConfig(a.buildConfig(false, ""))

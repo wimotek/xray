@@ -169,8 +169,8 @@
     <!-- 子卡 B: API 自动发卡 -->
     <div v-else-if="cardSubTab === 'api'" class="sub-tab-pane">
       <div class="panel-card">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid #1e293b; padding-bottom: 10px;">
-          <h4 style="margin: 0; font-size: 16px; color: #38bdf8;">🔌 API自动发卡</h4>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px;">
+          <h4 style="margin: 0; font-size: 16px; color: var(--accent);">🔌 API自动发卡</h4>
           <label class="radio-label" style="font-weight: 600;">
             <input type="checkbox" v-model="fakaEnable" @change="saveFakaSettings" />
             <span :style="{ color: fakaEnable ? '#10b981' : '#ef4444' }">
@@ -461,9 +461,9 @@ const handleDeleteInvalidCards = async () => {
 }
 
 .chip-btn {
-  background: #0f172a;
-  border: 1px solid #334155;
-  color: #38bdf8;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
   font-size: 11px;
   padding: 4px 10px;
   border-radius: 20px;
@@ -472,16 +472,15 @@ const handleDeleteInvalidCards = async () => {
   white-space: nowrap;
 }
 .chip-btn:hover {
-  background: rgba(56, 189, 248, 0.15);
-  border-color: #38bdf8;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.3);
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .preview-tip-bar {
   font-size: 12px;
-  color: #94a3b8;
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px dashed #334155;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-strong);
   border-radius: 6px;
   padding: 8px 14px;
   margin-top: -14px;
@@ -489,8 +488,8 @@ const handleDeleteInvalidCards = async () => {
   transition: all 0.3s;
 }
 .preview-tip-bar.highlight-monthly {
-  color: #34d399;
+  color: var(--badge-ready-fg);
   border-color: rgba(16, 185, 129, 0.4);
-  background: rgba(16, 185, 129, 0.05);
+  background: var(--badge-ready-bg);
 }
 </style>

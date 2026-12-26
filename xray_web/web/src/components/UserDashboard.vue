@@ -9,13 +9,13 @@
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
           <span class="auto-sync-text">实时同步中 (30s)</span>
-          <span class="tag-status">ONLINE</span>
+          <span class="tag-status" :class="userStatusMeta.cls">{{ userStatusMeta.label }}</span>
         </div>
       </div>
       <div class="traffic-meter">
         <div class="meter-info">
           <div>
-            <span class="data-val">{{ currentUser.used_mb }}</span>
+            <span class="data-val" :style="isOverQuota ? { color: '#ef4444' } : {}">{{ currentUser.used_mb }}</span>
             <span class="data-unit">MB (已用)</span>
           </div>
           <div class="text-right">
@@ -25,7 +25,10 @@
         </div>
         <div class="progress-track">
           <!-- 动效平滑进度条 -->
-          <div class="progress-glow smooth-bar" :style="{ width: trafficPercent + '%' }"></div>
+          <div class="progress-glow smooth-bar" :class="progressBarClass" :style="{ width: trafficPercent + '%' }"></div>
+        </div>
+        <div v-if="isOverQuota || isExpired" class="quota-alert-banner" :class="isOverQuota ? 'alert-danger' : 'alert-warn'">
+          {{ isOverQuota ? '⚠️ 您的流量配额已用尽，节点接入与订阅已自动暂停。请使用右侧卡密充值或联系管理员增加流量后自动恢复。' : '⚠️ 您的套餐已到期，节点接入与订阅已自动暂停。请使用右侧卡密续费后自动恢复。' }}
         </div>
         <div class="expiry-notice">
           <span>套餐有效期：</span>
@@ -120,7 +123,7 @@
       </div>
 
       <p class="card-desc">
-        订阅链接已自动聚合所有健康节点（支持 Sing-box 节点的 VLESS-REALITY + Hysteria2 UDP 双协议自动下发）；您亦可在此单节点切换 SNI 或单独复制：
+        订阅链接已自动聚合所有健康节点（支持 Xray / Sing-box 节点开启 Hysteria2 后的 VLESS-REALITY + Hysteria2 UDP 双协议自动下发）；您亦可在此单节点切换 SNI 或单独复制：
       </p>
 
       <div class="node-grid">
@@ -128,7 +131,7 @@
           <div class="node-header">
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span class="node-title">{{ node.name }}</span>
-              <span v-if="node.hy2_link" class="hy2-node-badge" title="此节点由 Sing-box 驱动，同时提供 VLESS-REALITY (TCP) 与 Hysteria2 (UDP)">
+              <span v-if="node.hy2_link" class="hy2-node-badge" title="此节点已开启双协议，同时提供 VLESS-REALITY (TCP) 与 Hysteria2 (UDP)">
                 ⚡ 双协议 · Hy2
               </span>
             </div>
@@ -181,7 +184,7 @@
         </div>
 
         <div v-if="!currentUser.nodes || currentUser.nodes.length === 0" class="empty-node-tip">
-          暂无在线节点，请等待管理员启动并接入 xray_core 或 sing-box 远程节点。
+          {{ isOverQuota ? '您的流量配额已用尽，节点暂已暂停。充值或联系管理员增加流量后将自动恢复。' : (isExpired ? '您的套餐已到期，节点暂已暂停。续费后将自动恢复。' : '暂无在线节点，请等待管理员启动并接入 xray_core 或 sing-box 远程节点。') }}
         </div>
       </div>
     </div>
@@ -284,7 +287,7 @@
           <div class="client-item-header">
             <span class="client-os-icon">🪟</span>
             <div>
-              <b style="font-size: 14px; color: #f8fafc;">Windows 平台 - v2rayN 专属独立版</b>
+              <b style="font-size: 14px; color: var(--text-primary);">Windows 平台 - v2rayN 专属独立版</b>
               <div class="client-item-desc">
                 已集成 Xray 内核 + .NET 8 运行环境，预设您的专属订阅，开启自动系统代理与黑名单分流。
               </div>
@@ -299,7 +302,7 @@
           <div class="client-item-header">
             <span class="client-os-icon">🤖</span>
             <div>
-              <b style="font-size: 14px; color: #f8fafc;">Android 安卓平台 - v2rayNG</b>
+              <b style="font-size: 14px; color: var(--text-primary);">Android 安卓平台 - v2rayNG</b>
               <div class="client-item-desc">
                 手机打开已安装的 v2rayNG 即可秒级导入配置；如未安装，可直接下载官方纯净版 APK。
               </div>
@@ -329,10 +332,38 @@ import axios from 'axios'
 import { ElMessage } from 'element-plus'
 
 const props = defineProps({
-  currentUser: { type: Object, required: true }
+  currentUser: { type: Object, required: true },
+  userToken: { type: String, default: '' },
+  userPassword: { type: String, default: '' }
 })
 
 const emit = defineEmits(['copy', 'open-qr', 'refresh-user', 'logout'])
+
+const buildAuthConfig = () => {
+  const headers = {}
+  if (props.userToken) headers['X-User-Token'] = props.userToken
+  return { headers }
+}
+
+const withUserAuth = (extra = {}) => {
+  const payload = { username: props.currentUser.username, ...extra }
+  if (props.userToken) {
+    payload.user_token = props.userToken
+  } else if (props.userPassword) {
+    payload.password = props.userPassword
+  }
+  return payload
+}
+
+const handleAuthFailure = (errOrRes) => {
+  const st = errOrRes?.response?.status ?? errOrRes?.data?.code
+  if (st === 401 || st === 403) {
+    ElMessage.warning(errOrRes?.response?.data?.msg || errOrRes?.data?.msg || '登录状态已失效，请重新登录')
+    emit('logout')
+    return true
+  }
+  return false
+}
 
 const loading = ref(false)
 const rechargeCode = ref('')
@@ -354,10 +385,49 @@ const emailCountdown = ref(0)
 const sendingEmailCode = ref(false)
 const loadingChangeEmail = ref(false)
 
+const nowString = () => {
+  const d = new Date()
+  const p = (n) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+const isOverQuota = computed(() => {
+  if (typeof props.currentUser.is_over_quota === 'boolean') return props.currentUser.is_over_quota
+  return Number(props.currentUser.limit_mb || 0) > 0 && Number(props.currentUser.used_mb || 0) >= Number(props.currentUser.limit_mb)
+})
+
+const isExpired = computed(() => {
+  if (typeof props.currentUser.is_expired === 'boolean') return props.currentUser.is_expired
+  const exp = (props.currentUser.expire_date || '').trim()
+  if (!exp || exp.startsWith('2099')) return false
+  return exp < nowString()
+})
+
+const userStatusMeta = computed(() => {
+  if (props.currentUser.status === 0 || props.currentUser.effective_status === 'banned') {
+    return { label: 'BANNED · 已封禁', cls: 'status-danger' }
+  }
+  if (isOverQuota.value) {
+    return { label: '流量已超额', cls: 'status-danger' }
+  }
+  if (isExpired.value) {
+    return { label: '套餐已到期', cls: 'status-warn' }
+  }
+  return { label: 'ONLINE', cls: '' }
+})
+
 // 响应式计算流量百分比
 const trafficPercent = computed(() => {
-  if (!props.currentUser.limit_mb) return 100
-  return Math.min(100, Math.round((props.currentUser.used_mb / props.currentUser.limit_mb) * 100))
+  if (!props.currentUser.limit_mb) return 15
+  return Math.min(100, Math.round((Number(props.currentUser.used_mb || 0) / Number(props.currentUser.limit_mb)) * 100))
+})
+
+const progressBarClass = computed(() => {
+  if (!props.currentUser.limit_mb) return ''
+  const pct = (Number(props.currentUser.used_mb || 0) / Number(props.currentUser.limit_mb)) * 100
+  if (pct >= 100) return 'bar-danger'
+  if (pct >= 80) return 'bar-warn'
+  return ''
 })
 
 const referralCode = computed(() => {
@@ -371,6 +441,7 @@ const referralLink = computed(() => {
 
 // ==================== 核心增强：前台无感自动轮询机制 ====================
 let autoRefreshTimer = null
+let emailCountdownTimer = null
 
 const performSilentRefresh = () => {
   // 当用户正在当前标签页时，自动静默触发父组件刷新用户信息
@@ -389,6 +460,10 @@ onUnmounted(() => {
   if (autoRefreshTimer) {
     clearInterval(autoRefreshTimer)
     autoRefreshTimer = null
+  }
+  if (emailCountdownTimer) {
+    clearInterval(emailCountdownTimer)
+    emailCountdownTimer = null
   }
   document.removeEventListener('visibilitychange', performSilentRefresh)
 })
@@ -413,13 +488,17 @@ const handleUserResetUuid = async () => {
 
   if (!confirm(tip)) return
   try {
-    const res = await axios.post('/api/user/reset_uuid', { username: props.currentUser.username })
+    const res = await axios.post('/api/user/reset_uuid', withUserAuth(), buildAuthConfig())
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       emit('refresh-user')
+    } else if (!handleAuthFailure(res)) {
+      ElMessage.error(res.data.msg || '重置凭证失败')
     }
   } catch (err) {
-    ElMessage.error(extractErrMsg(err, '重置凭证失败'))
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '重置凭证失败'))
+    }
   }
 }
 
@@ -427,7 +506,8 @@ const downloadWindowsClient = () => {
   if (!props.currentUser.username) return ElMessage.warning('用户未就绪')
   ElMessage.info('正在打包您的专属 v2rayN 客户端包，请稍候...')
 
-  const downloadUrl = `/api/user/download_client?username=${encodeURIComponent(props.currentUser.username)}`
+  const tokenQ = props.userToken ? `&token=${encodeURIComponent(props.userToken)}` : ''
+  const downloadUrl = `/api/user/download_client?username=${encodeURIComponent(props.currentUser.username)}${tokenQ}`
   const a = document.createElement('a')
   a.href = downloadUrl
   a.download = `v2rayN_WithCore_${props.currentUser.username}.zip`
@@ -464,22 +544,27 @@ const sendChangeEmailCode = async () => {
 
   sendingEmailCode.value = true
   try {
-    const res = await axios.post('/api/user/send_change_email_code', {
-      username: props.currentUser.username,
+    const res = await axios.post('/api/user/send_change_email_code', withUserAuth({
       new_email: emailForm.new_email
-    })
+    }), buildAuthConfig())
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       emailCountdown.value = 60
-      const timer = setInterval(() => {
+      if (emailCountdownTimer) clearInterval(emailCountdownTimer)
+      emailCountdownTimer = setInterval(() => {
         emailCountdown.value--
-        if (emailCountdown.value <= 0) clearInterval(timer)
+        if (emailCountdown.value <= 0) {
+          clearInterval(emailCountdownTimer)
+          emailCountdownTimer = null
+        }
       }, 1000)
-    } else {
+    } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
   } catch (err) {
-    ElMessage.error(extractErrMsg(err, '发送验证码请求失败'))
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '发送验证码请求失败'))
+    }
   } finally {
     sendingEmailCode.value = false
   }
@@ -527,19 +612,20 @@ const handleRecharge = async () => {
   if (!rechargeCode.value || !rechargeCode.value.trim()) return ElMessage.warning('请输入至少一张卡密')
   loading.value = true
   try {
-    const res = await axios.post('/api/recharge', {
-      username: props.currentUser.username,
+    const res = await axios.post('/api/recharge', withUserAuth({
       card_code: rechargeCode.value
-    })
+    }), buildAuthConfig())
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       rechargeCode.value = ''
       emit('refresh-user')
-    } else {
+    } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
   } catch (err) {
-    ElMessage.error(extractErrMsg(err, '卡密充值核销失败，请稍后重试'))
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '卡密充值核销失败，请稍后重试'))
+    }
   } finally {
     loading.value = false
   }
@@ -547,32 +633,35 @@ const handleRecharge = async () => {
 
 const saveNotifySettings = async () => {
   try {
-    const res = await axios.post('/api/user/notify_settings', {
-      username: props.currentUser.username,
+    const res = await axios.post('/api/user/notify_settings', withUserAuth({
       notify_type: notifyForm.notify_type,
       serverchan_key: notifyForm.serverchan_key
-    })
+    }), buildAuthConfig())
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       emit('refresh-user')
-    } else {
+    } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
   } catch (err) {
-    ElMessage.error(extractErrMsg(err, '保存失败'))
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '保存失败'))
+    }
   }
 }
 
 const testUserNotify = async () => {
   try {
-    const res = await axios.post('/api/user/test_notify', { username: props.currentUser.username })
+    const res = await axios.post('/api/user/test_notify', withUserAuth(), buildAuthConfig())
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
-    } else {
+    } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
   } catch (err) {
-    ElMessage.error(extractErrMsg(err, '测试发送失败'))
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '测试发送失败'))
+    }
   }
 }
 
@@ -623,7 +712,7 @@ const submitChangePassword = async () => {
 
 .auto-sync-text {
   font-size: 11px;
-  color: #64748b;
+  color: var(--text-muted);
   font-family: var(--font-mono);
 }
 
@@ -633,7 +722,6 @@ const submitChangePassword = async () => {
   border: none;
   font-weight: 700;
   cursor: pointer;
-  box-shadow: 0 0 10px rgba(16, 185, 129, 0.3);
 }
 
 .node-card-footer {
@@ -648,8 +736,8 @@ const submitChangePassword = async () => {
 }
 
 .client-pack-item {
-  background: #0b1120;
-  border: 1px solid #1e293b;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 16px;
 }
@@ -664,7 +752,7 @@ const submitChangePassword = async () => {
 }
 .client-item-desc {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   margin-top: 4px;
   line-height: 1.5;
 }
@@ -674,19 +762,19 @@ const submitChangePassword = async () => {
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 4px;
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
-  border: 1px solid rgba(168, 85, 247, 0.4);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 .btn-hy2-copy {
-  background: rgba(168, 85, 247, 0.18);
-  color: #d8b4fe;
-  border: 1px solid rgba(168, 85, 247, 0.45);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 .btn-hy2-copy:hover {
-  background: rgba(168, 85, 247, 0.32);
+  opacity: 0.88;
 }
 
 .btn-hy2-qr {
@@ -697,5 +785,61 @@ const submitChangePassword = async () => {
 
 .btn-hy2-qr:hover {
   background: rgba(6, 182, 212, 0.3);
+}
+
+.tag-status.status-danger {
+  background: rgba(239, 68, 68, 0.2);
+  color: #f87171;
+  border-color: rgba(239, 68, 68, 0.5);
+}
+
+.tag-status.status-warn {
+  background: rgba(234, 179, 8, 0.2);
+  color: #facc15;
+  border-color: rgba(234, 179, 8, 0.5);
+}
+
+.progress-glow.bar-warn {
+  background: linear-gradient(90deg, #f59e0b, #fbbf24);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+}
+
+.progress-glow.bar-danger {
+  background: linear-gradient(90deg, #dc2626, #ef4444);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+}
+
+.quota-alert-banner {
+  margin: 10px 0;
+  padding: 9px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-weight: 600;
+}
+
+.quota-alert-banner.alert-danger {
+  background: rgba(239, 68, 68, 0.14);
+  border: 1px solid rgba(239, 68, 68, 0.45);
+  color: #fca5a5;
+}
+
+.quota-alert-banner.alert-warn {
+  background: rgba(234, 179, 8, 0.14);
+  border: 1px solid rgba(234, 179, 8, 0.45);
+  color: #fde047;
+}
+
+:global(html[data-theme="light"]) .client-pack-item {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+
+:global(html[data-theme="light"]) .quota-alert-banner.alert-danger {
+  color: #b91c1c;
+}
+
+:global(html[data-theme="light"]) .quota-alert-banner.alert-warn {
+  color: #a16207;
 }
 </style>
