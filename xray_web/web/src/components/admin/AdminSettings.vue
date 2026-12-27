@@ -192,7 +192,7 @@
                 </tr>
                 <tr v-for="item in backupList" :key="item.filename">
                   <td>
-                    <span class="font-mono" style="font-size: 12px; font-weight: 600; color: #e2e8f0;">
+                    <span class="font-mono" style="font-size: 12px; font-weight: 600; color: var(--text-primary);">
                       {{ item.filename }}
                     </span>
                   </td>
@@ -286,7 +286,7 @@
             <div class="preview-box">
               <div style="display: flex; align-items: center; gap: 8px;">
                 <span class="tag-badge tag-blue">SYSTEM BROADCAST</span>
-                <span style="font-size: 12px; font-weight: 600; color: #f1f5f9;">📢 全局服务运行通告</span>
+                <span style="font-size: 12px; font-weight: 600; color: var(--text-primary);">全局服务运行通告</span>
               </div>
               <div class="preview-content font-mono">
                 {{ (loadingSettings && !settingsForm.system_notice) ? '正在加载系统公告...' : (settingsForm.system_notice || '（暂无公告，前台将仅展示登录凭据表单）') }}
@@ -379,7 +379,7 @@
 
             <div class="form-item">
               <label>公告文案预览 (自动同步当前奖励数值)：</label>
-              <textarea :value="generatedReferralNotice" rows="8" readonly class="cyber-input cyber-textarea font-mono" style="background: rgba(15, 23, 42, 0.6); color: #38bdf8;"></textarea>
+              <textarea :value="generatedReferralNotice" rows="8" readonly class="cyber-input cyber-textarea font-mono" style="background: var(--bg-code); color: var(--accent);"></textarea>
             </div>
 
             <button class="btn-cyber-primary" style="width: 100%; padding: 10px 18px; margin-top: 10px;" @click="publishReferralNotice">
@@ -804,7 +804,7 @@
               </div>
             </div>
 
-            <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: #cbd5e1; margin-bottom: 16px;">
+            <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 16px;">
               <div>• <b>公钥证书路径：</b><code>{{ certInfo.cert_path || '/app/certs/fullchain.pem' }}</code><span v-if="certInfo.status !== 'nginx_managed'"> (权限 0644)</span></div>
               <div>• <b>私钥文件路径：</b><code>{{ certInfo.key_path || '/app/certs/privkey.pem' }}</code><span v-if="certInfo.status !== 'nginx_managed'"> (权限 0600)</span></div>
               <div v-if="certInfo.status !== 'nginx_managed'">• <b>剩余有效时长：</b><span class="text-emerald" style="font-weight: bold;">{{ certInfo.days_left }} 天</span></div>
@@ -833,20 +833,20 @@
               </div>
             </div>
 
-            <div class="preview-box" style="font-size: 12px; line-height: 1.6; color: #cbd5e1;">
+            <div class="preview-box" style="font-size: 12px; line-height: 1.6; color: var(--text-secondary);">
               <div>
                 <b class="text-cyan">1. 内置现代自签名证书（开机零配置）：</b>
-                <p style="margin: 4px 0 10px 0; color: #94a3b8;">
+                <p style="margin: 4px 0 10px 0; color: var(--text-muted);">
                   系统默认预制具备 <code>digitalSignature</code> 与通配符 SAN 的自签证书，开机即刻监听 HTTPS，完美支持现代 Chrome / Edge 浏览器访问。
                 </p>
               </div>
 
               <div>
                 <b class="text-emerald">2. 自定义权威商业证书挂载（推荐）：</b>
-                <p style="margin: 4px 0 10px 0; color: #94a3b8;">
+                <p style="margin: 4px 0 10px 0; color: var(--text-muted);">
                   如需使用已有域名证书（如腾讯云/阿里云/Cloudflare/宝塔证书），仅需在启动 Docker 容器时挂载只读目录：
                 </p>
-                <pre class="font-mono" style="padding: 12px 14px; background: rgba(0,0,0,0.45); border: 1px solid rgba(56,189,248,0.18); border-radius: 6px; font-size: 12.5px; line-height: 1.65; color: #38bdf8; overflow-x: auto; margin-bottom: 10px;">
+                <pre class="font-mono" style="padding: 12px 14px; background: var(--bg-code); border: 1px solid var(--border-subtle); border-radius: 8px; font-size: 12.5px; line-height: 1.65; color: var(--accent); overflow-x: auto; margin-bottom: 10px;">
 docker run -d -p 3000:8443 \
   -v /data/xray:/data \
   -v /www/server/panel/vhost/cert/example.com:/certs:ro \
@@ -1063,7 +1063,7 @@ docker run -d -p 3000:8443 \
             </div>
 
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-              <span style="font-size: 12px; font-weight: 600; color: #cbd5e1;">标准 MCP 配置片段（Cursor / Claude / 通用 Agent）：</span>
+              <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">标准 MCP 配置片段（Cursor / Claude / 通用 Agent）：</span>
               <button
                 type="button"
                 class="btn-xs btn-action"
@@ -1095,14 +1095,14 @@ docker run -d -p 3000:8443 \
           <button class="modal-close-btn" @click="showRestoreModal = false" title="关闭">✕</button>
         </div>
 
-        <div style="padding: 12px; background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3); border-radius: 8px; font-size: 12px; color: #fde68a; margin-bottom: 14px; line-height: 1.5;">
+        <div style="padding: 12px; background: var(--badge-warn-bg); border: 1px solid var(--badge-warn-border); border-radius: 8px; font-size: 12px; color: var(--badge-warn-fg); margin-bottom: 14px; line-height: 1.5;">
           <strong>警告：您即将从以下快照还原整个系统数据库！</strong>
-          <div class="font-mono" style="margin-top: 8px; font-weight: bold; color: #38bdf8; padding: 6px; background: rgba(0,0,0,0.5); border-radius: 4px;">
+          <div class="font-mono" style="margin-top: 8px; font-weight: 600; color: var(--accent); padding: 7px 10px; background: var(--bg-surface); border: 1px solid var(--border-subtle); border-radius: 6px;">
             {{ restoreTargetFilename }}
           </div>
         </div>
 
-        <div style="font-size: 12px; color: #cbd5e1; line-height: 1.6; margin-bottom: 16px;">
+        <div style="font-size: 12px; color: var(--text-secondary); line-height: 1.6; margin-bottom: 16px;">
           <p>• 还原后，所有用户配额、节点网络拓扑及系统配置都将<b>精确回滚到该快照生成的时间点</b>。</p>
           <p>• <b>安全防护：</b>系统会在执行覆盖前自动创建一份当前状态冷备 (<code>.pre_restore_safety_bak</code>)，并自动清理 WAL 碎片。</p>
           <p>• 确认要继续执行恢复操作吗？</p>
@@ -1917,23 +1917,23 @@ const triggerManualTask = async () => {
 
 .strategy-box {
   padding: 14px;
-  background: rgba(15, 23, 42, 0.7);
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: var(--bg-surface);
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
 }
 
 .strategy-box label {
   display: block;
   font-size: 12px;
   font-weight: 600;
-  color: #e2e8f0;
+  color: var(--text-secondary);
   margin-bottom: 8px;
 }
 
 .time-display {
   font-size: 14px;
-  font-weight: 700;
-  color: #38bdf8;
+  font-weight: 600;
+  color: var(--accent);
   margin-bottom: 6px;
 }
 
@@ -1944,7 +1944,7 @@ const triggerManualTask = async () => {
   flex-wrap: wrap;
   gap: 12px;
   padding-top: 14px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
+  border-top: 1px solid var(--border-subtle);
 }
 
 .tag-badge {
@@ -1974,44 +1974,45 @@ const triggerManualTask = async () => {
 }
 
 .backup-tips-box {
-  padding: 12px;
-  background: rgba(2, 6, 23, 0.8);
-  border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.06);
+  padding: 12px 14px;
+  background: var(--bg-surface);
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--text-secondary);
   margin-top: 16px;
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .referral-quick-bar {
-  padding: 10px 12px;
-  background: rgba(88, 28, 135, 0.25);
-  border: 1px solid rgba(168, 85, 247, 0.3);
-  border-radius: 8px;
+  padding: 10px 14px;
+  background: var(--badge-purple-bg);
+  border: 1px solid var(--badge-purple-border);
+  border-radius: 10px;
   margin-bottom: 14px;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
+  flex-wrap: wrap;
 }
 
 .preview-box {
   padding: 16px;
-  background: rgba(2, 6, 23, 0.9);
+  background: var(--bg-surface);
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--border-subtle);
 }
 
 .preview-content {
   padding: 12px;
-  background: rgba(15, 23, 42, 0.9);
+  background: var(--bg-code);
   border-radius: 8px;
   font-size: 12px;
-  color: #cbd5e1;
+  color: var(--text-secondary);
   line-height: 1.6;
   white-space: pre-wrap;
-  border: 1px solid rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--border-subtle);
   margin: 10px 0;
 }
 
@@ -2205,19 +2206,19 @@ const triggerManualTask = async () => {
 
 .cache-metric-item {
   padding: 10px 12px;
-  background: rgba(15, 23, 42, 0.75);
-  border: 1px solid rgba(51, 65, 85, 0.6);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
 }
 .cache-metric-label {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
   margin-bottom: 4px;
 }
 .cache-metric-val {
   font-size: 13px;
-  font-weight: 700;
-  color: #e2e8f0;
+  font-weight: 600;
+  color: var(--text-primary);
   word-break: break-all;
 }
 
@@ -2259,13 +2260,13 @@ const triggerManualTask = async () => {
   gap: 10px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(2, 6, 23, 0.85);
-  border: 1px solid rgba(56, 189, 248, 0.25);
+  background: var(--bg-code);
+  border: 1px solid var(--border-strong);
   flex-wrap: wrap;
 }
 .mcp-token-value {
   font-size: 12px;
-  color: #38bdf8;
+  color: var(--accent);
   word-break: break-all;
   flex: 1;
   min-width: 180px;
@@ -2275,17 +2276,17 @@ const triggerManualTask = async () => {
   padding: 8px 10px;
   border-radius: 6px;
   font-size: 11.5px;
-  color: #fde68a;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  color: var(--badge-warn-fg);
+  background: var(--badge-warn-bg);
+  border: 1px solid var(--badge-warn-border);
 }
 .mcp-code-pre {
   margin: 0;
   padding: 12px 14px;
   border-radius: 8px;
-  background: rgba(2, 6, 23, 0.9);
-  border: 1px solid rgba(56, 189, 248, 0.2);
-  color: #7dd3fc;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
   font-size: 12px;
   line-height: 1.6;
   overflow-x: auto;
@@ -2300,10 +2301,10 @@ const triggerManualTask = async () => {
   padding-right: 4px;
 }
 .mcp-tool-row {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(51, 65, 85, 0.6);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 .mcp-tool-row.locked {
   opacity: 0.58;
@@ -2317,8 +2318,8 @@ const triggerManualTask = async () => {
 }
 .mcp-tool-name {
   font-size: 12px;
-  font-weight: 700;
-  color: #e2e8f0;
+  font-weight: 600;
+  color: var(--text-primary);
 }
 .mcp-tool-state {
   font-size: 11px;

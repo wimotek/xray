@@ -447,10 +447,10 @@
               <td style="font-size: 11px; font-family: var(--font-mono); color: #38bdf8;">
                 {{ log.event_type }}
               </td>
-              <td style="font-size: 11px; font-family: var(--font-mono); color: #cbd5e1;">
+              <td style="font-size: 11px; font-family: var(--font-mono); color: var(--text-secondary);">
                 {{ log.node_id || log.ip || '-' }}
               </td>
-              <td style="font-size: 12px; color: #e2e8f0;">
+              <td style="font-size: 12px; color: var(--text-primary);">
                 {{ log.message }}
               </td>
             </tr>
@@ -477,7 +477,7 @@
         <!-- 内核镜像切换条 -->
         <div class="deploy-core-switcher">
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <span style="font-size: 12px; font-weight: 600; color: #cbd5e1;">选择节点内核镜像：</span>
+            <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">选择节点内核镜像：</span>
             <button
               type="button"
               class="core-switch-btn"
@@ -829,19 +829,19 @@
         <div class="cn-policy-box">
           <div style="display: flex; justify-content: space-between; align-items: center; gap: 8px; flex-wrap: wrap;">
             <span style="font-size: 12px; font-weight: 700; color: #34d399;">🛡️ 回国流量管控（默认允许回国）</span>
-            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary); cursor: pointer;">
               <input type="checkbox" v-model="configForm.block_cn" />
               <span>全局禁止回国流量</span>
             </label>
           </div>
-          <div style="font-size: 11px; color: #94a3b8; margin-top: 5px; line-height: 1.45;">
+          <div style="font-size: 11px; color: var(--text-muted); margin-top: 5px; line-height: 1.45;">
             {{ configForm.block_cn
               ? '已启用全局禁回国：拦截全部中国大陆域名/IP（geosite:cn / geoip:cn），防止滥用及 GFW 主动探测（保存后约 60 秒同步生效）。'
               : '默认允许全部回国流量经本节点转发；如需防 GFW 或限制特定国内应用，可在下方精细勾选需要禁用的应用/域名，或勾选上方「全局禁止回国流量」。' }}
           </div>
           <div v-if="!configForm.block_cn" class="cn-block-panel">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; gap: 8px; flex-wrap: wrap;">
-              <span style="font-size: 11px; font-weight: 600; color: #cbd5e1;">精细禁用指定国内应用（可选，其余回国流量正常放行）：</span>
+              <span style="font-size: 11px; font-weight: 600; color: var(--text-secondary);">精细禁用指定国内应用（可选，其余回国流量正常放行）：</span>
               <div style="display: flex; gap: 6px;">
                 <button type="button" class="btn-copy-tag" @click="applyCnPreset('wechat_only')">仅禁微信</button>
                 <button type="button" class="btn-copy-tag" @click="applyCnPreset('common')">禁社交+支付</button>
@@ -864,7 +864,7 @@
               </label>
             </div>
             <div style="margin-top: 8px;">
-              <label style="display: block; font-size: 11px; color: #cbd5e1; margin-bottom: 4px;">
+              <label style="display: block; font-size: 11px; color: var(--text-secondary); margin-bottom: 4px;">
                 自定义禁用域名后缀（逗号分隔，命中则阻断，其余回国流量放行）：
               </label>
               <input
@@ -881,7 +881,7 @@
         <div class="hy2-config-box">
           <div :style="{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: configForm.hy2_enabled ? '8px' : '0' }">
             <span style="font-size: 12px; font-weight: 700; color: #c084fc;">🌀 {{ configForm.core_type === 'singbox' ? 'Sing-box' : 'Xray' }} Hysteria2 UDP 策略</span>
-            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: #e2e8f0; cursor: pointer;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--text-primary); cursor: pointer;">
               <input type="checkbox" v-model="configForm.hy2_enabled" />
               <span>启用 Hysteria2 (UDP)</span>
             </label>
@@ -2255,21 +2255,22 @@ const handleRevokeDelete = async (nodeId) => {
 <style scoped>
 /* 顶栏集群安全管理横幅 (严格还原图二) */
 .cluster-security-banner {
-  background: linear-gradient(145deg, rgba(15, 23, 42, 0.95), rgba(30, 41, 59, 0.8));
-  border: 1px solid rgba(56, 189, 248, 0.25);
-  border-radius: 8px;
-  padding: 14px 18px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 16px 18px;
   display: flex;
   justify-content: space-between;
   align-items: center;
   flex-wrap: wrap;
   gap: 16px;
+  margin-bottom: 18px;
 }
 
 .banner-left {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
 .token-title-row {
@@ -2282,35 +2283,35 @@ const handleRevokeDelete = async (nodeId) => {
 .cluster-token-code {
   font-family: var(--font-mono);
   font-size: 12px;
-  color: #38bdf8;
-  background: rgba(0, 0, 0, 0.4);
-  padding: 2px 8px;
-  border-radius: 4px;
-  border: 1px dashed rgba(56, 189, 248, 0.3);
+  color: var(--accent);
+  background: var(--bg-surface);
+  padding: 3px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
 }
 
 .banner-hint {
-  font-size: 11px;
-  color: #94a3b8;
+  font-size: 12px;
+  color: var(--text-muted);
 }
 
 .banner-right {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   flex-wrap: wrap;
 }
 
-/* TOFU 双层开关组 (图二右侧看板) */
+/* TOFU 双层开关组 */
 .tofu-switches-card {
-  background: rgba(15, 23, 42, 0.8);
-  border: 1px solid rgba(51, 65, 85, 0.8);
-  border-radius: 6px;
-  padding: 8px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  padding: 10px 14px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  min-width: 320px;
+  gap: 8px;
+  min-width: 310px;
 }
 
 .switch-row {
@@ -2321,8 +2322,8 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .sub-switch-row {
-  border-top: 1px solid rgba(51, 65, 85, 0.4);
-  padding-top: 6px;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
 }
 
 .switch-info {
@@ -2333,16 +2334,16 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .lightning-icon {
-  color: #fbbf24;
+  color: #f59e0b;
 }
 
 .sub-tree-prefix {
-  color: #64748b;
+  color: var(--text-muted);
   font-family: var(--font-mono);
 }
 
 .switch-label-text {
-  color: #e2e8f0;
+  color: var(--text-primary);
   font-weight: 600;
 }
 
@@ -2534,19 +2535,18 @@ const handleRevokeDelete = async (nodeId) => {
 .btn-copy-tag {
   appearance: none;
   -webkit-appearance: none;
-  background: rgba(30, 41, 59, 0.8);
-  border: 1px solid rgba(56, 189, 248, 0.3);
-  color: #38bdf8;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--accent);
   font-size: 11px;
-  padding: 2px 6px;
-  border-radius: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
   cursor: pointer;
   transition: all 0.15s ease;
 }
 .btn-copy-tag:hover {
-  background: rgba(56, 189, 248, 0.2);
-  border-color: #38bdf8;
-  color: #ffffff;
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 .badge-locked {
@@ -2556,9 +2556,9 @@ const handleRevokeDelete = async (nodeId) => {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 4px;
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
   font-weight: 600;
   margin-left: 6px;
 }
@@ -2579,11 +2579,10 @@ const handleRevokeDelete = async (nodeId) => {
 
 .docker-minimal-section {
   background: var(--bg-subtle);
-  border: 1px solid var(--accent-border);
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 20px;
-  margin-bottom: 20px;
-  box-shadow: var(--shadow-card);
+  margin-bottom: 18px;
 }
 .docker-minimal-header {
   display: flex;
@@ -2595,12 +2594,12 @@ const handleRevokeDelete = async (nodeId) => {
 }
 .docker-oneliner-code {
   background: var(--bg-code);
-  border: 1px solid var(--border-strong);
+  border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: 14px 16px;
   font-family: var(--font-mono);
   font-size: 12px;
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--accent);
   white-space: pre-wrap;
   word-break: break-all;
@@ -2613,77 +2612,33 @@ const handleRevokeDelete = async (nodeId) => {
   margin-top: 14px;
 }
 .docker-arg-card {
-  background: rgba(30, 41, 59, 0.5);
-  border: 1px solid rgba(51, 65, 85, 0.5);
-  border-radius: 6px;
-  padding: 8px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
   font-size: 11px;
 }
 .docker-arg-name {
-  color: #f1f5f9;
+  color: var(--text-primary);
   font-weight: 600;
   font-family: var(--font-mono);
 }
 .docker-arg-desc {
-  color: #94a3b8;
-  margin-top: 2px;
+  color: var(--text-muted);
+  margin-top: 3px;
 }
 
 .btn-deploy-snippet {
   padding: 8px 16px;
   font-size: 12px;
-  background: #0284c7;
+  background: #2563eb;
   color: #ffffff;
   border: none;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 6px;
-}
-
-/* 二级选项卡导航 (统一风格) */
-.sub-nav-tabs {
-  display: flex;
-  gap: 10px;
-  margin-top: 16px;
-  margin-bottom: 20px;
-  padding: 6px;
-  background: rgba(15, 23, 42, 0.6);
-  border: 1px solid rgba(51, 65, 85, 0.5);
-  border-radius: 10px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.sub-tab-btn {
-  background: rgba(30, 41, 59, 0.5);
-  border: 1px solid rgba(51, 65, 85, 0.6);
-  color: #94a3b8;
-  padding: 8px 18px;
-  border-radius: 8px;
-  font-size: 13px;
-  font-weight: 600;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  transition: all 0.2s ease;
-  line-height: 1.2;
-}
-
-.sub-tab-btn:hover {
-  background: rgba(51, 65, 85, 0.6);
-  border-color: rgba(148, 163, 184, 0.4);
-  color: #f1f5f9;
-}
-
-.sub-tab-btn.active {
-  background: linear-gradient(135deg, rgba(2, 132, 199, 0.3) 0%, rgba(14, 165, 233, 0.2) 100%);
-  border-color: #38bdf8;
-  color: #38bdf8;
-  font-weight: 700;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.2);
 }
 
 .btn-ping-icon {
@@ -3250,20 +3205,20 @@ const handleRevokeDelete = async (nodeId) => {
   line-height: 1.5;
 }
 .sni-verify-banner.verify-excellent {
-  background: rgba(16, 185, 129, 0.14);
-  border: 1px solid rgba(16, 185, 129, 0.4);
-  color: #a7f3d0;
+  background: var(--badge-ready-bg);
+  border: 1px solid var(--badge-ready-border);
+  color: var(--badge-ready-fg);
 }
 .sni-verify-banner.verify-warn,
 .sni-verify-banner.verify-local {
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  color: #fde68a;
+  background: var(--badge-warn-bg);
+  border: 1px solid var(--badge-warn-border);
+  color: var(--badge-warn-fg);
 }
 .sni-verify-banner.verify-invalid {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.4);
-  color: #fecaca;
+  background: var(--badge-used-bg);
+  border: 1px solid var(--badge-used-border);
+  color: var(--badge-used-fg);
 }
 
 .verify-top-line {
@@ -3309,19 +3264,19 @@ const handleRevokeDelete = async (nodeId) => {
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(15, 23, 42, 0.45);
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: var(--bg-surface);
   font-size: 10.5px;
 }
 .verify-item-row.item-excellent {
-  color: #a7f3d0;
+  color: var(--badge-ready-fg);
 }
 .verify-item-row.item-warn {
-  color: #fde68a;
+  color: var(--badge-warn-fg);
 }
 .verify-item-row.item-invalid {
-  color: #fca5a5;
+  color: var(--badge-used-fg);
 }
 .verify-item-detail {
   opacity: 0.88;
@@ -3361,14 +3316,14 @@ const handleRevokeDelete = async (nodeId) => {
 .preset-hint {
   margin-top: 7px;
   font-size: 11px;
-  color: #94a3b8;
-  line-height: 1.45;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 .preset-hint code {
-  color: #7dd3fc;
-  background: rgba(15, 23, 42, 0.7);
-  padding: 1px 4px;
-  border-radius: 3px;
+  color: var(--accent);
+  background: var(--bg-code);
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 .pill-block-cn {

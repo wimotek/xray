@@ -680,26 +680,27 @@ const handleDeleteUser = async (targetUser) => {
 }
 
 .filter-tab-btn {
-  background: rgba(30, 41, 59, 0.55);
-  border: 1px solid rgba(51, 65, 85, 0.7);
-  color: #94a3b8;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
   padding: 5px 12px;
-  border-radius: 6px;
+  border-radius: 7px;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
-  transition: all 0.2s;
+  transition: all 0.15s ease;
 }
 
 .filter-tab-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .filter-tab-btn.active {
   background: var(--accent);
   border-color: var(--accent);
   color: #ffffff;
+  font-weight: 600;
 }
 
 .table-progress {

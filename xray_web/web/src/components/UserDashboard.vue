@@ -70,17 +70,17 @@
         <!-- 统计面板 -->
         <div class="column-stack">
           <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;">
-            <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 8px; padding: 14px; text-align: center;">
-              <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">成功邀请人数</div>
-              <div style="font-size: 24px; font-weight: bold; color: #38bdf8;">{{ currentUser.referral_count || 0 }} <span style="font-size: 12px; color: #64748b;">人</span></div>
+            <div style="background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">成功邀请人数</div>
+              <div style="font-size: 24px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums;">{{ currentUser.referral_count || 0 }} <span style="font-size: 12px; color: var(--text-muted); font-weight: 500;">人</span></div>
             </div>
-            <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(16, 185, 129, 0.2); border-radius: 8px; padding: 14px; text-align: center;">
-              <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">累计获赠流量</div>
-              <div style="font-size: 24px; font-weight: bold; color: #10b981;">+{{ currentUser.referral_bonus_gb || 0 }} <span style="font-size: 12px; color: #64748b;">GB</span></div>
+            <div style="background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">累计获赠流量</div>
+              <div style="font-size: 24px; font-weight: 700; color: var(--badge-ready-fg); font-variant-numeric: tabular-nums;">+{{ currentUser.referral_bonus_gb || 0 }} <span style="font-size: 12px; color: var(--text-muted); font-weight: 500;">GB</span></div>
             </div>
-            <div style="background: rgba(15, 23, 42, 0.6); border: 1px solid rgba(245, 158, 11, 0.2); border-radius: 8px; padding: 14px; text-align: center;">
-              <div style="font-size: 11px; color: #94a3b8; margin-bottom: 4px;">累计延长有效期</div>
-              <div style="font-size: 24px; font-weight: bold; color: #f59e0b;">+{{ currentUser.referral_bonus_days || 0 }} <span style="font-size: 12px; color: #64748b;">天</span></div>
+            <div style="background: var(--bg-subtle); border: 1px solid var(--border-subtle); border-radius: 10px; padding: 14px; text-align: center;">
+              <div style="font-size: 11px; color: var(--text-muted); margin-bottom: 4px;">累计延长有效期</div>
+              <div style="font-size: 24px; font-weight: 700; color: var(--badge-warn-fg); font-variant-numeric: tabular-nums;">+{{ currentUser.referral_bonus_days || 0 }} <span style="font-size: 12px; color: var(--text-muted); font-weight: 500;">天</span></div>
             </div>
           </div>
         </div>
@@ -90,15 +90,15 @@
           <div class="form-item" style="margin-bottom: 10px;">
             <label>您的专属推荐邀请码：</label>
             <div style="display: flex; gap: 8px;">
-              <input :value="referralCode" readonly type="text" class="cyber-input font-mono" style="font-weight: bold; letter-spacing: 1px; color: #38bdf8; background: rgba(15, 23, 42, 0.7);" />
-              <button class="btn-cyber-primary" style="white-space: nowrap; padding: 0 16px;" @click="$emit('copy', referralCode)">📋 复制</button>
+              <input :value="referralCode" readonly type="text" class="cyber-input font-mono" style="font-weight: 600; letter-spacing: 0.06em; color: var(--accent); background: var(--bg-subtle);" />
+              <button class="btn-cyber-primary" style="white-space: nowrap; padding: 0 16px;" @click="$emit('copy', referralCode)">复制</button>
             </div>
           </div>
           <div class="form-item" style="margin-bottom: 0;">
             <label>您的专属好友直达推广链接：</label>
             <div style="display: flex; gap: 8px;">
-              <input :value="referralLink" readonly type="text" class="cyber-input font-mono" style="font-size: 12px; color: #94a3b8; background: rgba(15, 23, 42, 0.7);" />
-              <button class="btn-cyber-success" style="white-space: nowrap; padding: 0 16px;" @click="$emit('copy', referralLink)">🔗 复制链接</button>
+              <input :value="referralLink" readonly type="text" class="cyber-input font-mono" style="font-size: 12px; color: var(--text-secondary); background: var(--bg-subtle);" />
+              <button class="btn-cyber-success" style="white-space: nowrap; padding: 0 16px;" @click="$emit('copy', referralLink)">复制链接</button>
             </div>
           </div>
         </div>

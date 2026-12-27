@@ -1,135 +1,236 @@
 <template>
-  <div class="auth-wrapper" :class="{ 'has-notice': hasNoticeContent }">
-    <!-- 沉浸式登录大容器 (无公告时居中单一卡片；有公告时并排双列) -->
-    <div class="auth-unified-card">
-      <!-- 左侧：系统公告栏 (当且仅当存在真实内容时才渲染) -->
-      <div v-if="hasNoticeContent" class="notice-side-panel">
-        <div class="notice-top-tag">
-          <span class="pulse-dot"></span>
-          <span>SYSTEM BROADCAST</span>
+  <div class="auth-split-shell">
+    <!-- 左侧：现代暗色视觉展示面板（桌面端显示） -->
+    <div class="auth-showcase-panel">
+      <img
+        v-if="!bgImgError"
+        :src="authNetworkBg"
+        alt=""
+        class="auth-showcase-bg"
+        referrerpolicy="no-referrer"
+        @error="bgImgError = true"
+      />
+      <div class="auth-showcase-scrim"></div>
+
+      <div class="auth-showcase-content">
+        <div class="auth-showcase-brand">
+          <div class="brand-logo-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <span class="auth-showcase-brand-name">XrayPulse</span>
         </div>
-        <h3 class="notice-side-title">📢 全局服务运行通告</h3>
-        <div class="notice-side-content">{{ cleanSystemNotice }}</div>
-        <div class="notice-bottom-hint">
-          ⚡ 节点由自动化集群全天候巡检，若遇连接波动请关注此栏。
+
+        <div class="auth-showcase-center">
+          <h1 class="auth-showcase-heading">分布式边缘节点<br />与安全接入控制平面</h1>
+          <p class="auth-showcase-lead">
+            统一编排 Xray-Core 与 Sing-box 双协议节点集群，内置 Ed25519 公私钥锁定、自动化心跳巡检与全链路订阅分发。
+          </p>
+
+          <!-- 当且仅当后端存在真实公告时渲染 -->
+          <div v-if="hasNoticeContent" class="auth-notice-card">
+            <div class="auth-notice-header">
+              <span class="auth-notice-badge">系统通告</span>
+              <span class="auth-notice-title">全局服务运行说明</span>
+            </div>
+            <div class="auth-notice-body">{{ cleanSystemNotice }}</div>
+          </div>
+
+          <div v-else class="auth-features-list">
+            <div class="auth-feature-row">
+              <span class="auth-feature-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+              </span>
+              <span>零信任 TOFU 首次接入与待审批隔离区</span>
+            </div>
+            <div class="auth-feature-row">
+              <span class="auth-feature-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              </span>
+              <span>VLESS-REALITY 与 Hysteria2 双协议自动聚合下发</span>
+            </div>
+            <div class="auth-feature-row">
+              <span class="auth-feature-icon">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+              </span>
+              <span>实时配额治理、热备份灾难恢复与多端订阅</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="auth-showcase-footer">
+          <span>XrayPulse Control Plane</span>
+          <span>TLS 1.3 · Ed25519</span>
         </div>
       </div>
+    </div>
 
-      <!-- 右侧：核心认证表单 -->
-      <div class="form-side-panel">
-        <h2 class="card-title">{{ authCardTitle }}</h2>
+    <!-- 右侧：居中认证表单区 -->
+    <div class="auth-form-column">
+      <div class="auth-form-container">
+        <!-- 移动端品牌标识 -->
+        <div class="auth-mobile-brand">
+          <div class="brand-logo-box">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+          </div>
+          <span class="brand-title" style="font-size: 16px;">XrayPulse</span>
+        </div>
+
+        <!-- 移动端公告提示（当后端存在公告时） -->
+        <div v-if="hasNoticeContent" class="auth-mobile-notice">
+          <div style="font-size: 11px; font-weight: 600; color: var(--accent); margin-bottom: 4px;">系统通告</div>
+          <div style="font-size: 12px; color: var(--text-secondary); white-space: pre-wrap; line-height: 1.6;">{{ cleanSystemNotice }}</div>
+        </div>
+
+        <div class="auth-card-head">
+          <h2 class="auth-card-title">{{ authCardTitle }}</h2>
+          <p class="auth-card-subtitle">{{ authCardSubtitle }}</p>
+        </div>
+
+        <!-- 模式切换（非纯管理模式） -->
+        <div v-if="!isPureAdmin && authMode !== 'forgot'" class="auth-mode-tabs">
+          <button
+            type="button"
+            class="auth-mode-tab"
+            :class="{ active: authMode === 'login' }"
+            @click="switchAuthMode('login')"
+          >
+            账号登录
+          </button>
+          <button
+            type="button"
+            class="auth-mode-tab"
+            :class="{ active: authMode === 'register' }"
+            @click="switchAuthMode('register')"
+          >
+            邮箱注册
+          </button>
+        </div>
 
         <!-- A. 登录模式 -->
         <template v-if="authMode === 'login'">
           <div class="form-item">
-            <label>ACCOUNT / 用户名 或 注册邮箱</label>
-            <input v-model="authForm.username" type="text" class="cyber-input modal-input" placeholder="输入用户名或注册邮箱" />
+            <label>用户名或注册邮箱</label>
+            <input
+              v-model="authForm.username"
+              type="text"
+              class="cyber-input"
+              placeholder="输入用户名或注册邮箱"
+              autocomplete="username"
+            />
           </div>
           <div class="form-item">
-            <label>ACCESS KEY / 登录密码</label>
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+              <label style="margin: 0;">登录密码</label>
+              <a v-if="!isPureAdmin" href="javascript:;" class="auth-inline-link" @click="switchAuthMode('forgot')">忘记密码？</a>
+            </div>
             <!-- 蜜罐陷阱 (Honeypot Trap) - 爬虫自动填入即刻封锁 -->
             <input type="text" v-model="botHoneyToken" class="honey-trap-input" tabindex="-1" autocomplete="off" />
-            <input v-model="authForm.password" type="password" class="cyber-input modal-input" placeholder="请输入密码" />
+            <input
+              v-model="authForm.password"
+              type="password"
+              class="cyber-input"
+              placeholder="请输入密码"
+              autocomplete="current-password"
+              @keyup.enter="handleAuth"
+            />
           </div>
           <div class="form-item">
-            <label>SECURITY CAPTCHA / 人机安全验证 (点击图片刷新)</label>
+            <label>安全验证码（点击图片刷新）</label>
             <div class="captcha-group">
-              <input v-model="loginCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="loginCaptcha.hint || '答案/计算结果'" @keyup.enter="handleAuth" />
+              <input
+                v-model="loginCaptchaAns"
+                type="text"
+                class="cyber-input captcha-input"
+                :placeholder="loginCaptcha.hint || '输入计算结果'"
+                @keyup.enter="handleAuth"
+              />
               <div class="captcha-svg-box" @click="refreshCaptcha('login')" title="点击刷新验证码">
                 <img v-if="loginCaptchaSrc" :src="loginCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
-                <span v-else class="captcha-fallback">点击刷新验证码</span>
+                <span v-else class="captcha-fallback">点击刷新</span>
               </div>
             </div>
           </div>
-          <button class="btn-cyber-primary" :disabled="loading" style="width: 100%; margin-top: 6px;" @click="handleAuth">
-            {{ loading ? 'AUTHENTICATING...' : '登录系统' }}
+          <button type="button" class="btn-cyber-primary auth-submit-btn" :disabled="loading" @click="handleAuth">
+            {{ loading ? '正在验证身份...' : '登录控制台' }}
           </button>
-          <div v-if="!isPureAdmin" class="auth-nav-links">
-            <a href="javascript:;" @click="switchAuthMode('register')">没有账号？邮箱注册</a>
-            <a href="javascript:;" class="text-warning" @click="switchAuthMode('forgot')">忘记密码？</a>
-          </div>
         </template>
 
         <!-- B. 注册模式 -->
         <template v-else-if="authMode === 'register'">
           <div class="form-item">
-            <label>USER IDENTIFIER / 设置用户名</label>
-            <input v-model="authForm.username" type="text" class="cyber-input modal-input" placeholder="字母/数字用户名" />
+            <label>用户名</label>
+            <input v-model="authForm.username" type="text" class="cyber-input" placeholder="字母或数字用户名" />
           </div>
           <div class="form-item">
-            <label>EMAIL / 接收激活码邮箱</label>
-            <input v-model="authForm.email" type="email" class="cyber-input modal-input" placeholder="name@example.com" />
+            <label>接收激活码邮箱</label>
+            <input v-model="authForm.email" type="email" class="cyber-input" placeholder="name@example.com" />
           </div>
           <div class="form-item">
-            <label>SECURITY CAPTCHA / 人机安全验证</label>
+            <label>安全验证码</label>
             <div class="captcha-group">
-              <input v-model="registerCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="registerCaptcha.hint || '答案/计算结果'" />
+              <input v-model="registerCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="registerCaptcha.hint || '输入计算结果'" />
               <div class="captcha-svg-box" @click="refreshCaptcha('register')" title="点击刷新验证码">
                 <img v-if="registerCaptchaSrc" :src="registerCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
-                <span v-else class="captcha-fallback">点击刷新验证码</span>
+                <span v-else class="captcha-fallback">点击刷新</span>
               </div>
             </div>
           </div>
           <div class="form-item">
-            <label>VERIFY CODE / 邮箱激活码</label>
+            <label>邮箱激活码</label>
             <div class="code-send-group">
               <input v-model="authForm.code" type="text" class="cyber-input" placeholder="6 位验证码" />
-              <button class="btn-cyber-code" :disabled="countdown > 0 || sendingCode" @click="sendRegisterCode">
+              <button type="button" class="btn-cyber-code" :disabled="countdown > 0 || sendingCode" @click="sendRegisterCode">
                 {{ countdownText }}
               </button>
             </div>
           </div>
           <div class="form-item">
-            <label>ACCESS KEY / 设置新登录密码</label>
-            <input v-model="authForm.password" type="password" class="cyber-input modal-input" placeholder="至少 6 位密码" />
+            <label>设置登录密码</label>
+            <input v-model="authForm.password" type="password" class="cyber-input" placeholder="至少 6 位密码" />
           </div>
           <div class="form-item">
-            <label>🎁 REFERRAL CODE / 推荐邀请码 (选填，双方立赠专属流量与时长)</label>
-            <input v-model="authForm.ref_code" type="text" class="cyber-input modal-input font-mono" placeholder="填入好友邀请码，激活双方额外赠送套餐" />
-            <span class="input-hint text-cyan">🎁 填写邀请人代码，注册激活立送额外赠送高速流量与套餐有效期！</span>
+            <label>推荐邀请码（选填，双方获赠额外流量与时长）</label>
+            <input v-model="authForm.ref_code" type="text" class="cyber-input font-mono" placeholder="填入好友邀请码（可选）" />
           </div>
-          <button class="btn-cyber-primary" :disabled="loading" style="width: 100%; margin-top: 6px;" @click="handleAuth">
-            {{ loading ? 'AUTHENTICATING...' : '验证并激活账号' }}
+          <button type="button" class="btn-cyber-primary auth-submit-btn" :disabled="loading" @click="handleAuth">
+            {{ loading ? '正在激活账号...' : '验证并激活账号' }}
           </button>
-          <div class="auth-nav-links">
-            <a href="javascript:;" @click="switchAuthMode('login')">已有账号？返回登录</a>
-          </div>
         </template>
 
         <!-- C. 找回密码模式 -->
         <template v-else-if="authMode === 'forgot'">
           <div class="form-item">
-            <label>REGISTERED EMAIL / 绑定的注册邮箱</label>
-            <input v-model="forgotForm.email" type="email" class="cyber-input modal-input" placeholder="输入绑定的邮箱" />
+            <label>绑定的注册邮箱</label>
+            <input v-model="forgotForm.email" type="email" class="cyber-input" placeholder="输入绑定的邮箱" />
           </div>
           <div class="form-item">
-            <label>SECURITY CAPTCHA / 人机安全验证</label>
+            <label>安全验证码</label>
             <div class="captcha-group">
-              <input v-model="forgotCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="forgotCaptcha.hint || '答案/计算结果'" />
+              <input v-model="forgotCaptchaAns" type="text" class="cyber-input captcha-input" :placeholder="forgotCaptcha.hint || '输入计算结果'" />
               <div class="captcha-svg-box" @click="refreshCaptcha('forgot')" title="点击刷新验证码">
                 <img v-if="forgotCaptchaSrc" :src="forgotCaptchaSrc" alt="安全验证码" width="149" height="46" class="captcha-svg-img" />
-                <span v-else class="captcha-fallback">点击刷新验证码</span>
+                <span v-else class="captcha-fallback">点击刷新</span>
               </div>
             </div>
           </div>
           <div class="form-item">
-            <label>RESET CODE / 邮箱重置码</label>
+            <label>邮箱重置码</label>
             <div class="code-send-group">
               <input v-model="forgotForm.code" type="text" class="cyber-input" placeholder="6 位重置码" />
-              <button class="btn-cyber-code" :disabled="countdown > 0 || sendingCode" @click="sendForgotCode">
+              <button type="button" class="btn-cyber-code" :disabled="countdown > 0 || sendingCode" @click="sendForgotCode">
                 {{ countdownText }}
               </button>
             </div>
           </div>
           <div class="form-item">
-            <label>NEW PASSWORD / 设置新密码</label>
-            <input v-model="forgotForm.new_password" type="password" class="cyber-input modal-input" placeholder="输入新密码 (至少6位)" />
+            <label>设置新密码</label>
+            <input v-model="forgotForm.new_password" type="password" class="cyber-input" placeholder="输入新密码（至少 6 位）" />
           </div>
-          <button class="btn-cyber-primary" :disabled="loading" style="width: 100%; margin-top: 6px;" @click="submitForgotPassword">
-            {{ loading ? 'PROCESSING...' : '确认重置密码' }}
+          <button type="button" class="btn-cyber-primary auth-submit-btn" :disabled="loading" @click="submitForgotPassword">
+            {{ loading ? '正在重置...' : '确认重置密码' }}
           </button>
-          <div class="auth-nav-links">
-            <a href="javascript:;" @click="switchAuthMode('login')">想起密码？返回登录</a>
+          <div style="text-align: center; margin-top: 14px;">
+            <a href="javascript:;" class="auth-inline-link" @click="switchAuthMode('login')">想起密码？返回登录</a>
           </div>
         </template>
       </div>
@@ -141,6 +242,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import authNetworkBg from '../assets/auth_network_bg.jpg'
 
 const props = defineProps({
   systemNotice: { type: String, default: '' },
@@ -155,6 +257,7 @@ const authMode = ref('login')
 const countdown = ref(0)
 const sendingCode = ref(false)
 const botHoneyToken = ref('')
+const bgImgError = ref(false)
 let usedInitialCaptcha = false
 
 const loginCaptcha = reactive({ id: '', svg: '', hint: '' })
@@ -167,7 +270,6 @@ const forgotCaptchaAns = ref('')
 const authForm = reactive({ username: '', email: '', code: '', password: '', ref_code: '' })
 const forgotForm = reactive({ email: '', code: '', new_password: '' })
 
-// 安全转换 SVG 字符串为沙箱化的 data:image/svg+xml URI，杜绝 v-html 注入风险
 const svgToDataUri = (svg) => {
   if (!svg || typeof svg !== 'string') return ''
   const trimmed = svg.trim()
@@ -180,7 +282,6 @@ const loginCaptchaSrc = computed(() => svgToDataUri(loginCaptcha.svg))
 const registerCaptchaSrc = computed(() => svgToDataUri(registerCaptcha.svg))
 const forgotCaptchaSrc = computed(() => svgToDataUri(forgotCaptcha.svg))
 
-// 核心判断：只有存在非空白有效字符时，才视作有公告，绝不空置渲染
 const cleanSystemNotice = computed(() => (props.systemNotice || '').trim())
 const hasNoticeContent = computed(() => Boolean(cleanSystemNotice.value))
 
@@ -247,9 +348,15 @@ const switchAuthMode = (mode) => {
 }
 
 const authCardTitle = computed(() => {
-  if (authMode.value === 'login') return '控制台账号接入'
-  if (authMode.value === 'register') return '新用户激活注册'
-  return '🔐 找回 / 重置密码'
+  if (authMode.value === 'login') return '欢迎回到控制台'
+  if (authMode.value === 'register') return '创建并激活账号'
+  return '找回 / 重置密码'
+})
+
+const authCardSubtitle = computed(() => {
+  if (authMode.value === 'login') return '请输入您的账户凭据以访问节点网络管理端'
+  if (authMode.value === 'register') return '通过邮箱验证即可激活专属订阅与节点接入权限'
+  return '输入绑定邮箱并完成验证以重置登录密码'
 })
 
 const countdownText = computed(() => {
@@ -388,137 +495,229 @@ const handleAuth = async () => {
 </script>
 
 <style scoped>
-/* 全局居中自适应容器 */
-.auth-wrapper {
-  min-height: calc(100vh - 120px);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 20px;
-  box-sizing: border-box;
-}
-
-/* 一体化双列 / 居中卡片 */
-.auth-unified-card {
-  display: flex;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: 16px;
-  overflow: hidden;
-  box-shadow: var(--shadow-card);
+.auth-split-shell {
+  min-height: 100vh;
   width: 100%;
-  max-width: 440px;
-  transition: max-width 0.3s ease;
+  display: grid;
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+  background: var(--bg-canvas);
 }
 
-.auth-wrapper.has-notice .auth-unified-card {
-  max-width: 820px;
-}
-
-/* 左侧：通告面板 */
-.notice-side-panel {
-  flex: 1.1;
-  background: var(--bg-subtle);
-  border-right: 1px solid var(--border-subtle);
-  padding: 36px 32px;
+.auth-showcase-panel {
+  position: relative;
+  overflow: hidden;
+  background: #07090e;
+  color: #f8fafc;
   display: flex;
   flex-direction: column;
-  box-sizing: border-box;
+}
+.auth-showcase-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.78;
+}
+.auth-showcase-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(7, 9, 14, 0.72) 0%, rgba(7, 9, 14, 0.56) 50%, rgba(7, 9, 14, 0.90) 100%);
+}
+.auth-showcase-content {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 40px 44px;
+}
+.auth-showcase-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.auth-showcase-brand-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+.auth-showcase-center {
+  max-width: 460px;
+}
+.auth-showcase-heading {
+  margin: 0 0 14px;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.24;
+  letter-spacing: -0.03em;
+  color: #ffffff;
+}
+.auth-showcase-lead {
+  margin: 0 0 28px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: rgba(226, 232, 240, 0.8);
 }
 
-.notice-top-tag {
+.auth-features-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.auth-feature-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 13px;
+  color: rgba(241, 245, 249, 0.9);
+}
+.auth-feature-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(59, 130, 246, 0.18);
+  border: 1px solid rgba(96, 165, 250, 0.28);
+  color: #93c5fd;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.auth-notice-card {
+  background: rgba(15, 23, 42, 0.65);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  border-radius: 12px;
+  padding: 16px 18px;
+  backdrop-filter: blur(10px);
+}
+.auth-notice-header {
+  display: flex;
+  align-items: center;
   gap: 8px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 1px;
-  color: var(--accent);
-  background: var(--accent-soft);
-  padding: 4px 10px;
-  border-radius: 20px;
-  border: 1px solid var(--accent-border);
-  align-self: flex-start;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
-
-.pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
+.auth-notice-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: rgba(59, 130, 246, 0.22);
+  color: #93c5fd;
 }
-
-.notice-side-title {
-  margin: 0 0 14px 0;
-  font-size: 18px;
-  color: var(--text-primary);
-  font-weight: 700;
-}
-
-.notice-side-content {
-  flex: 1;
+.auth-notice-title {
   font-size: 13px;
-  line-height: 1.8;
-  color: var(--text-secondary);
+  font-weight: 600;
+  color: #ffffff;
+}
+.auth-notice-body {
+  font-size: 13px;
+  line-height: 1.7;
+  color: rgba(226, 232, 240, 0.88);
   white-space: pre-wrap;
   word-break: break-word;
+  max-height: 220px;
   overflow-y: auto;
-  max-height: 320px;
-  padding-right: 8px;
 }
 
-.notice-side-content::-webkit-scrollbar {
-  width: 4px;
-}
-.notice-side-content::-webkit-scrollbar-thumb {
-  background: var(--border-strong);
-  border-radius: 2px;
-}
-
-.notice-bottom-hint {
-  font-size: 11px;
-  color: var(--text-muted);
-  margin-top: 20px;
-  border-top: 1px dashed var(--border-strong);
-  padding-top: 14px;
-}
-
-/* 右侧：表单面板 */
-.form-side-panel {
-  flex: 1;
-  padding: 36px 32px;
-  box-sizing: border-box;
+.auth-showcase-footer {
   display: flex;
-  flex-direction: column;
+  justify-content: space-between;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: rgba(148, 163, 184, 0.72);
+}
+
+.auth-form-column {
+  display: flex;
+  align-items: center;
   justify-content: center;
+  padding: 40px 28px;
+  background: var(--bg-canvas);
+}
+.auth-form-container {
+  width: 100%;
+  max-width: 400px;
+}
+
+.auth-mobile-brand {
+  display: none;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 24px;
+}
+.auth-mobile-notice {
+  display: none;
+  margin-bottom: 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
   background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
 }
 
-.card-title {
-  margin: 0 0 24px 0;
-  font-size: 18px;
+.auth-card-head {
+  margin-bottom: 22px;
+}
+.auth-card-title {
+  margin: 0;
+  font-size: 24px;
   font-weight: 700;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
-  text-align: center;
+}
+.auth-card-subtitle {
+  margin: 6px 0 0;
+  font-size: 13px;
+  color: var(--text-muted);
+  line-height: 1.5;
 }
 
-@media (max-width: 768px) {
-  .auth-unified-card {
-    flex-direction: column;
-    max-width: 440px;
-  }
-  .notice-side-panel {
-    border-right: none;
-    border-bottom: 1px solid var(--border-subtle);
-    padding: 24px;
-  }
-  .notice-side-content {
-    max-height: 140px;
-  }
-  .form-side-panel {
-    padding: 24px;
-  }
+.auth-mode-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  margin-bottom: 20px;
+}
+.auth-mode-tab {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 8px 12px;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.auth-mode-tab.active {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.auth-inline-link {
+  font-size: 12px;
+  color: var(--accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+.auth-inline-link:hover {
+  text-decoration: underline;
+}
+
+.auth-submit-btn {
+  width: 100%;
+  padding: 11px 16px;
+  margin-top: 8px;
+  font-size: 14px;
 }
 
 .honey-trap-input {
@@ -535,31 +734,48 @@ const handleAuth = async () => {
   align-items: center;
   justify-content: center;
   min-width: 149px;
-  min-height: 46px;
-  background: #09090b;
+  height: 44px;
+  background: #0b0d13;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 2px;
-  transition: border-color 0.2s, transform 0.2s;
+  transition: border-color 0.15s ease;
   user-select: none;
   overflow: hidden;
+  flex-shrink: 0;
 }
-
+.captcha-svg-box:hover {
+  border-color: var(--accent);
+}
 .captcha-svg-img {
   display: block;
-  width: 149px;
-  height: 46px;
+  width: 145px;
+  height: 40px;
   object-fit: contain;
 }
-
 .captcha-fallback {
   font-size: 12px;
-  color: #38bdf8;
+  color: #60a5fa;
   padding: 0 10px;
 }
 
-.captcha-svg-box:hover {
-  border-color: var(--accent);
-  transform: scale(1.01);
+@media (max-width: 960px) {
+  .auth-split-shell {
+    grid-template-columns: 1fr;
+  }
+  .auth-showcase-panel {
+    display: none;
+  }
+  .auth-mobile-brand {
+    display: flex;
+  }
+  .auth-mobile-notice {
+    display: block;
+  }
+  .auth-form-column {
+    padding: 32px 20px;
+    align-items: flex-start;
+    padding-top: 64px;
+  }
 }
 </style>

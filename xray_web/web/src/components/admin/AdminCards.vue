@@ -130,8 +130,8 @@
                   <div style="font-size: 10px; color: #34d399; margin-top: 2px;">⚡ 每月自动刷新满格</div>
                 </div>
                 <div v-else>
-                  <b style="font-size: 13px; color: #f1f5f9;">
-                    {{ c.traffic_gb === 0 ? '♾️ 不限流量' : c.traffic_gb + ' GB' }}
+                  <b style="font-size: 13px; color: var(--text-primary);">
+                    {{ c.traffic_gb === 0 ? '不限流量' : c.traffic_gb + ' GB' }}
                   </b>
                   <div style="font-size: 10px; color: #64748b; margin-top: 2px;">一次性固定包</div>
                 </div>
