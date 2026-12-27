@@ -71,6 +71,9 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		pwdOK, needsUpgrade = db.VerifyPwd(pwd, u.PasswordHash)
 	}
 	if err != nil || !pwdOK {
+		if err == nil && u.Username != "" {
+			db.Get().AddUserAuditLog(u.Username, "login", "LOGIN_FAILED", "warn", ip, sanitizeUA(r), "", "", 0, "", "账号登录密码验证失败")
+		}
 		if allowed, _, _ := security.ConsumeRateLimit("login_acct_fail", acctKey, 8, 900, false); !allowed {
 			security.SetCooldown("login_acct_lock", acctKey, 900)
 			writeRateLimit(w, "连续登录密码错误次数过多，该账号已临时安全锁定 15 分钟", 900, 0, 0)
@@ -80,6 +83,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if u.Status == 0 {
+		db.Get().AddUserAuditLog(u.Username, "login", "LOGIN_BLOCKED", "security", ip, sanitizeUA(r), "", "", 0, "", "封禁状态账号尝试登录已被拦截")
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "该账号已被管理员封禁停用"})
 		return
 	}
@@ -91,6 +95,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if u.IsVerified == 0 {
+		db.Get().AddUserAuditLog(u.Username, "login", "LOGIN_BLOCKED", "warn", ip, sanitizeUA(r), "", "", 0, "", "未完成邮箱验证的账号尝试登录已被拦截")
 		writeJSON(w, http.StatusOK, map[string]any{"code": 403, "msg": "账号尚未通过邮箱激活验证"})
 		return
 	}
@@ -99,6 +104,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	security.ResetRateCounter("login_acct_fail", acctKey, false)
+	db.Get().AddUserAuditLog(u.Username, "login", "LOGIN_SUCCESS", "success", ip, sanitizeUA(r), "", "", 0, "", "Web 控制台账号密码登录成功")
 	subURL, nodesData := buildUserNodesPayload(r, u)
 	refCode := u.ReferralCode
 	if refCode == "" && len(u.UUID) >= 8 {
@@ -440,7 +446,12 @@ func (s *Server) handleResetPassword(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]any{"code": 503, "msg": "数据库服务暂不可用，请稍后重试"})
 		return
 	}
+	var resetUser string
+	_ = d.QueryRow("SELECT username FROM users WHERE email = ? LIMIT 1", email).Scan(&resetUser)
 	_, _ = d.Exec("UPDATE users SET password_hash = ? WHERE email = ?", db.HashPwd(newPwd), email)
+	if resetUser != "" {
+		db.Get().AddUserAuditLog(resetUser, "security", "PASSWORD_RESET", "warn", ip, sanitizeUA(r), "", "", 0, "", "通过邮箱验证码完成登录密码找回重置")
+	}
 	common.InvalidateAdminAuthCache()
 	cache.Get().Delete("vcode:reset:" + email)
 	security.ResetRateCounter("otp_fail_reset", email, true)

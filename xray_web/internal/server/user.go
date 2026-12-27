@@ -150,6 +150,7 @@ func (s *Server) handleUserResetUUID(w http.ResponseWriter, r *http.Request) {
 	}
 	u.UUID = newUUID
 	db.Get().InvalidateUsersCache()
+	db.Get().AddUserAuditLog(u.Username, "security", "UUID_RESET", "warn", security.GetClientIP(r), sanitizeUA(r), "", "", 0, "", "自助重置节点连接凭证 (UUID)，旧订阅链接已失效")
 	subURL, nodesData := buildUserNodesPayload(r, u)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"code": 200,
@@ -293,6 +294,7 @@ func (s *Server) handleUserChangeEmail(w http.ResponseWriter, r *http.Request) {
 	cache.Get().Delete("vcode:change_email:"+realUser+":"+newEmail, "vcode:change_email:"+username+":"+newEmail)
 	security.ResetRateCounter("otp_fail_chg_email", realUser+":"+newEmail, true)
 	db.Get().InvalidateUsersCache()
+	db.Get().AddUserAuditLog(realUser, "security", "EMAIL_CHANGED", "warn", security.GetClientIP(r), sanitizeUA(r), "", "", 0, "", fmt.Sprintf("账号绑定邮箱已更换为 %s", newEmail))
 
 	notice := fmt.Sprintf("您好 %s，您的账号绑定邮箱已成功更换为 %s。", realUser, newEmail)
 	go func(target models.User, body, text string) {
@@ -345,6 +347,7 @@ func (s *Server) handleUserChangePassword(w http.ResponseWriter, r *http.Request
 	}
 	common.InvalidateAdminAuthCache()
 	security.ResetRateCounter("chg_pwd_fail", acctKey, false)
+	db.Get().AddUserAuditLog(username, "security", "PASSWORD_CHANGED", "warn", security.GetClientIP(r), sanitizeUA(r), "", "", 0, "", "自助修改账户登录密码")
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "密码修改成功，请重新登录"})
 }
 
@@ -368,6 +371,7 @@ func (s *Server) handleUserNotifySettings(w http.ResponseWriter, r *http.Request
 		writeJSON(w, http.StatusInternalServerError, map[string]any{"code": 500, "msg": "保存通知设置失败"})
 		return
 	}
+	db.Get().AddUserAuditLog(u.Username, "security", "NOTIFY_UPDATED", "info", security.GetClientIP(r), sanitizeUA(r), "", "", 0, "", fmt.Sprintf("更新到期与流量预警通知通道为 %s", notifyType))
 	writeJSON(w, http.StatusOK, map[string]any{"code": 200, "msg": "通知偏好设置已更新"})
 }
 
@@ -606,6 +610,19 @@ func (s *Server) handleRecharge(w http.ResponseWriter, r *http.Request) {
 
 	db.Get().InvalidateUsersCache()
 	security.ResetRateCounter("card_fail", ip+":"+username, true)
+	ua := sanitizeUA(r)
+	for _, c := range validCards {
+		quotaDesc := fmt.Sprintf("+%d GB", c.TrafficGB)
+		if c.TrafficGB == 0 {
+			quotaDesc = "不限流量"
+		}
+		daysDesc := fmt.Sprintf("+%d 天", c.Days)
+		if c.Days >= 3650 {
+			daysDesc = "永久有效"
+		}
+		db.Get().AddUserAuditLog(username, "recharge", "CARD_REDEEMED", "success", ip, ua, "", "", float64(c.TrafficGB)*1024, c.Code,
+			fmt.Sprintf("在线核销卡密 %s（%s / %s），有效期顺延至 %s", c.Code, quotaDesc, daysDesc, newExp))
+	}
 
 	msg := fmt.Sprintf("成功核销 %d 张卡密！", len(validCards))
 	if unlimitedTraffic || newLimit == 0 {

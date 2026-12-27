@@ -188,7 +188,118 @@
       </div>
     </div>
 
-    <!-- 5. 用户安全中心与偏好设置 -->
+    <!-- 5. 个人审计中心（严格账号权限隔离：仅本人数据） -->
+    <div id="audit" class="cyber-card col-span-2" data-isolation-scope="self_only">
+      <div class="card-header" style="flex-wrap: wrap; gap: 8px;">
+        <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+          <h3>个人审计中心</h3>
+          <span class="tag-status tag-accent">仅本人可见 · 权限已隔离</span>
+        </div>
+        <div style="display: flex; gap: 8px; align-items: center;">
+          <button type="button" class="btn-cyber-action" style="padding: 5px 12px; font-size: 12px;" :disabled="auditLoading" @click="fetchPersonalAudit">
+            {{ auditLoading ? '刷新中...' : '刷新记录' }}
+          </button>
+          <button type="button" class="btn-cyber-primary" style="padding: 5px 12px; font-size: 12px;" @click="exportPersonalAudit">
+            导出本人记录
+          </button>
+        </div>
+      </div>
+
+      <p class="card-desc">
+        以下仅展示账号 <strong class="font-mono">{{ currentUser.username }}</strong> 的登录认证、流量结算、卡密充值与安全变动记录；服务端已强制实施跨账号权限隔离。
+      </p>
+
+      <div class="user-audit-kpi-row">
+        <div class="user-audit-kpi">
+          <div class="user-audit-kpi-label">登录次数</div>
+          <div class="user-audit-kpi-val">{{ auditSummary.login_count || 0 }}</div>
+        </div>
+        <div class="user-audit-kpi">
+          <div class="user-audit-kpi-label">累计结算流量</div>
+          <div class="user-audit-kpi-val">{{ formatAuditTraffic(auditSummary.traffic_total_mb || 0) }}</div>
+        </div>
+        <div class="user-audit-kpi">
+          <div class="user-audit-kpi-label">卡密充值笔数</div>
+          <div class="user-audit-kpi-val">{{ auditSummary.recharge_count || 0 }}</div>
+        </div>
+        <div class="user-audit-kpi">
+          <div class="user-audit-kpi-label">安全操作记录</div>
+          <div class="user-audit-kpi-val">{{ auditSummary.security_count || 0 }}</div>
+        </div>
+      </div>
+
+      <div class="user-audit-tabs">
+        <button
+          v-for="tab in auditTabs"
+          :key="tab.id"
+          type="button"
+          class="user-audit-tab"
+          :class="{ active: auditFilters.category === tab.id }"
+          @click="selectAuditCategory(tab.id)"
+        >
+          <span>{{ tab.label }}</span>
+          <span class="font-mono" style="font-size: 11px; opacity: 0.8;">{{ tab.count }}</span>
+        </button>
+      </div>
+
+      <div class="user-audit-filters">
+        <input
+          v-model="auditFilters.keyword"
+          type="text"
+          class="cyber-input"
+          style="flex: 1 1 200px;"
+          placeholder="搜索 IP、节点名、卡密或详情..."
+          @keyup.enter="fetchPersonalAudit"
+        />
+        <select v-model.number="auditFilters.days" class="cyber-select" @change="fetchPersonalAudit">
+          <option :value="0">全部时间</option>
+          <option :value="7">近 7 天</option>
+          <option :value="30">近 30 天</option>
+          <option :value="90">近 90 天</option>
+        </select>
+        <button type="button" class="btn-cyber-primary" style="padding: 6px 14px; font-size: 12px;" @click="fetchPersonalAudit">筛选</button>
+      </div>
+
+      <div class="table-responsive" style="margin-top: 12px;">
+        <table class="cyber-table">
+          <thead>
+            <tr>
+              <th style="width: 156px;">发生时间</th>
+              <th style="width: 92px;">类型</th>
+              <th style="width: 136px;">事件动作</th>
+              <th style="width: 132px;">IP / 节点</th>
+              <th style="width: 110px; text-align: right;">额度变动</th>
+              <th>明细说明</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="rec in auditRecords" :key="`${rec.id}-${rec.created_at}`" :data-audit-user="rec.username">
+              <td class="font-mono" style="font-size: 12px; color: var(--text-muted);">{{ rec.created_at || '-' }}</td>
+              <td style="font-size: 12px; font-weight: 600;">{{ auditCategoryLabel(rec.category) }}</td>
+              <td class="font-mono" style="font-size: 12px;">{{ rec.action || '-' }}</td>
+              <td class="font-mono" style="font-size: 12px; color: var(--text-secondary);">{{ rec.node_name || rec.ip || '-' }}</td>
+              <td class="font-mono" style="text-align: right; font-size: 12px;">
+                <span v-if="rec.amount_mb > 0">
+                  {{ rec.category === 'recharge' ? '+' : '' }}{{ formatAuditTraffic(rec.amount_mb) }}
+                </span>
+                <span v-else style="color: var(--text-muted);">-</span>
+              </td>
+              <td style="font-size: 12.5px; color: var(--text-secondary); line-height: 1.5;">
+                {{ rec.detail || '-' }}
+                <span v-if="rec.card_code" class="font-mono" style="margin-left: 6px; color: var(--accent);">{{ rec.card_code }}</span>
+              </td>
+            </tr>
+            <tr v-if="!auditLoading && auditRecords.length === 0">
+              <td colspan="6" style="text-align: center; padding: 24px 12px; color: var(--text-muted);">
+                暂无符合条件的个人审计记录
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- 6. 用户安全中心与偏好设置 -->
     <div class="cyber-card col-span-2">
       <div class="card-header">
         <h3>账号安全中心与通知偏好</h3>
@@ -384,6 +495,92 @@ const emailCountdown = ref(0)
 const sendingEmailCode = ref(false)
 const loadingChangeEmail = ref(false)
 
+const auditLoading = ref(false)
+const auditRecords = ref([])
+const auditSummary = reactive({
+  total: 0,
+  login_count: 0,
+  failed_login: 0,
+  traffic_count: 0,
+  traffic_total_mb: 0,
+  recharge_count: 0,
+  security_count: 0
+})
+const auditFilters = reactive({
+  category: 'all',
+  days: 0,
+  keyword: ''
+})
+
+const auditTabs = computed(() => [
+  { id: 'all', label: '全部记录', count: auditSummary.total || 0 },
+  { id: 'login', label: '登录记录', count: auditSummary.login_count || 0 },
+  { id: 'traffic', label: '流量使用', count: auditSummary.traffic_count || 0 },
+  { id: 'recharge', label: '充值记录', count: auditSummary.recharge_count || 0 },
+  { id: 'security', label: '安全变动', count: auditSummary.security_count || 0 }
+])
+
+const auditCategoryLabel = (cat) => {
+  const map = { login: '登录认证', traffic: '流量结算', recharge: '卡密充值', security: '安全变动' }
+  return map[cat] || cat || '其他'
+}
+
+const formatAuditTraffic = (mb) => {
+  const n = Number(mb || 0)
+  if (n >= 1024) return `${(n / 1024).toFixed(2)} GB`
+  return `${n.toFixed(2)} MB`
+}
+
+const fetchPersonalAudit = async () => {
+  if (!props.currentUser.username) return
+  auditLoading.value = true
+  try {
+    const res = await axios.post('/api/user/audit_center', withUserAuth({
+      category: auditFilters.category,
+      days: auditFilters.days,
+      keyword: auditFilters.keyword,
+      limit: 150
+    }), buildAuthConfig())
+    if (res.data?.code === 200) {
+      auditRecords.value = res.data.records || []
+      Object.assign(auditSummary, res.data.summary || {})
+    } else if (!handleAuthFailure(res)) {
+      ElMessage.error(res.data?.msg || '获取个人审计记录失败')
+    }
+  } catch (err) {
+    if (!handleAuthFailure(err)) {
+      ElMessage.error(extractErrMsg(err, '获取个人审计记录失败'))
+    }
+  } finally {
+    auditLoading.value = false
+  }
+}
+
+const selectAuditCategory = (cat) => {
+  auditFilters.category = cat
+  fetchPersonalAudit()
+}
+
+const exportPersonalAudit = () => {
+  const payload = {
+    exported_at: new Date().toISOString(),
+    isolation_scope: 'self_only',
+    username: props.currentUser.username,
+    total: auditRecords.value.length,
+    records: auditRecords.value
+  }
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `xraypulse-audit-${props.currentUser.username}-${new Date().toISOString().slice(0, 10)}.json`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+  ElMessage.success(`已导出本人 ${auditRecords.value.length} 条审计记录`)
+}
+
 const nowString = () => {
   const d = new Date()
   const p = (n) => String(n).padStart(2, '0')
@@ -453,6 +650,7 @@ onMounted(() => {
   // 每 30 秒自动静默同步一次最新已用流量与进度条
   autoRefreshTimer = setInterval(performSilentRefresh, 30000)
   document.addEventListener('visibilitychange', performSilentRefresh)
+  fetchPersonalAudit()
 })
 
 onUnmounted(() => {
@@ -491,6 +689,7 @@ const handleUserResetUuid = async () => {
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       emit('refresh-user')
+      fetchPersonalAudit()
     } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg || '重置凭证失败')
     }
@@ -597,6 +796,7 @@ const submitChangeEmail = async () => {
       emailForm.code = ''
       emailForm.password = ''
       emit('refresh-user')
+      fetchPersonalAudit()
     } else {
       ElMessage.error(res.data.msg)
     }
@@ -618,6 +818,7 @@ const handleRecharge = async () => {
       ElMessage.success(res.data.msg)
       rechargeCode.value = ''
       emit('refresh-user')
+      fetchPersonalAudit()
     } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
@@ -639,6 +840,7 @@ const saveNotifySettings = async () => {
     if (res.data.code === 200) {
       ElMessage.success(res.data.msg)
       emit('refresh-user')
+      fetchPersonalAudit()
     } else if (!handleAuthFailure(res)) {
       ElMessage.error(res.data.msg)
     }
@@ -825,5 +1027,74 @@ const submitChangePassword = async () => {
   background: var(--badge-warn-bg);
   border: 1px solid var(--badge-warn-border);
   color: var(--badge-warn-fg);
+}
+
+.user-audit-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}
+
+@media (max-width: 768px) {
+  .user-audit-kpi-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.user-audit-kpi {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+.user-audit-kpi-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.user-audit-kpi-val {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.user-audit-tabs {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+}
+
+.user-audit-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.user-audit-tab.active {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.user-audit-filters {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  align-items: center;
 }
 </style>

@@ -176,6 +176,16 @@
             <span class="sidebar-count">{{ !adminDataLoaded && adminDataLoading && adminCards.length === 0 ? '...' : adminCards.length }}</span>
           </button>
 
+          <button
+            type="button"
+            class="sidebar-item"
+            :class="{ active: activeTab === 'audit' }"
+            @click="selectAdminTab('audit')"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><circle cx="11.5" cy="14.5" r="2.5"/><line x1="13.25" y1="16.25" x2="15.5" y2="18.5"/></svg>
+            <span>审计中心</span>
+          </button>
+
           <div class="sidebar-group">
             <button
               type="button"
@@ -341,6 +351,7 @@ const QrModal = defineAsyncComponent(() => import('./components/common/QrModal.v
 const AdminUsers = lazyView(() => import('./components/admin/AdminUsers.vue'))
 const AdminNodes = lazyView(() => import('./components/admin/AdminNodes.vue'))
 const AdminCards = lazyView(() => import('./components/admin/AdminCards.vue'))
+const AdminAuditCenter = lazyView(() => import('./components/admin/AdminAuditCenter.vue'))
 const AdminSettings = lazyView(() => import('./components/admin/AdminSettings.vue'))
 
 const setupRequired = ref(false)
@@ -352,7 +363,7 @@ const systemNotice = ref('')
 const prefetchedCaptcha = ref(null)
 const ADMIN_TAB_STORAGE_KEY = 'xray_admin_active_tab'
 const ADMIN_SUBTAB_STORAGE_KEY = 'xray_admin_settings_subtab'
-const VALID_ADMIN_TABS = new Set(['nodes', 'users', 'cards', 'settings'])
+const VALID_ADMIN_TABS = new Set(['nodes', 'users', 'cards', 'audit', 'settings'])
 const VALID_SETTINGS_SUBTABS = new Set(['backup', 'system', 'referral', 'notify', 'cache', 'cert', 'mcp'])
 
 const getSavedTab = () => {
@@ -414,6 +425,10 @@ const activeTabMeta = {
   cards: {
     title: '卡密与发卡中心',
     desc: '批量制卡、规格预览、按日期导出库存、清理已核销记录与 API 自动发卡对接'
+  },
+  audit: {
+    title: '全局审计中心',
+    desc: '跨用户登录记录、流量结算、卡密充值、安全变动与节点集群事件统一审计（普通用户严格按账号权限隔离）'
   },
   settings: {
     title: '系统运维',
@@ -600,6 +615,7 @@ const currentAdminComponent = computed(() => {
   if (activeTab.value === 'users') return AdminUsers
   if (activeTab.value === 'nodes') return AdminNodes
   if (activeTab.value === 'cards') return AdminCards
+  if (activeTab.value === 'audit') return AdminAuditCenter
   return AdminSettings
 })
 

@@ -203,6 +203,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /api/user/download_client", s.withRateLimit("dl_client_ip", 8, 300, "客户端打包下载过于频繁，请 5 分钟后再试", s.handleDownloadClient))
 	s.mux.HandleFunc("GET /api/user/download_apk", s.withRateLimit("dl_apk_ip", 10, 300, "APK 下载请求过于频繁，请 5 分钟后再试", s.handleDownloadAPK))
 	s.mux.HandleFunc("POST /api/recharge", s.withRateLimit("recharge_ip", 15, 300, "卡密核销请求过于频繁，请 5 分钟后再试", s.handleRecharge))
+	s.mux.HandleFunc("POST /api/user/audit_center", s.withRateLimit("user_audit_ip", 60, 60, "审计记录查询过于频繁，请稍后再试", s.handleUserAuditCenter))
 
 	// Cards & Faka
 	s.mux.HandleFunc("POST /api/admin/cards/generate", s.handleAdminCardsGenerate)
@@ -213,6 +214,8 @@ func (s *Server) registerRoutes() {
 
 	// Admin
 	s.mux.HandleFunc("POST /api/admin/data", s.handleAdminData)
+	s.mux.HandleFunc("POST /api/admin/audit/list", s.handleAdminAuditList)
+	s.mux.HandleFunc("POST /api/admin/audit/clear", s.handleAdminAuditClear)
 	s.mux.HandleFunc("GET /api/admin/cluster/token", s.handleAdminClusterTokenGet)
 	s.mux.HandleFunc("POST /api/admin/cluster/token", s.handleAdminClusterTokenPost)
 	s.mux.HandleFunc("POST /api/admin/nodes/approve", s.handleAdminNodeApprove)

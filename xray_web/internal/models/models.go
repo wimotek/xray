@@ -87,6 +87,22 @@ type AuditLog struct {
 	CreatedAt string `json:"created_at"`
 }
 
+type UserAuditLog struct {
+	ID        int64   `json:"id"`
+	Username  string  `json:"username"`
+	Category  string  `json:"category"` // login | traffic | recharge | security
+	Action    string  `json:"action"`
+	Level     string  `json:"level"` // info | success | warn | security
+	IP        string  `json:"ip"`
+	UserAgent string  `json:"user_agent"`
+	NodeID    string  `json:"node_id"`
+	NodeName  string  `json:"node_name"`
+	AmountMB  float64 `json:"amount_mb"`
+	CardCode  string  `json:"card_code"`
+	Detail    string  `json:"detail"`
+	CreatedAt string  `json:"created_at"`
+}
+
 type NotifyLog struct {
 	ID       int64  `json:"id"`
 	Username string `json:"username"`

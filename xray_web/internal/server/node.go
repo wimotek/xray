@@ -784,8 +784,13 @@ func (s *Server) handleNodeTraffic(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	type settledItem struct {
+		account string
+		incMB   float64
+	}
 	updatedCount := 0
 	affected := make([]string, 0, len(aggregated))
+	settled := make([]settledItem, 0, len(aggregated))
 	if len(aggregated) > 0 {
 		tx, txErr := d.Begin()
 		if txErr == nil {
@@ -799,12 +804,14 @@ func (s *Server) handleNodeTraffic(w http.ResponseWriter, r *http.Request) {
 				if err == nil {
 					if aff, _ := res.RowsAffected(); aff > 0 {
 						updatedCount++
+						settled = append(settled, settledItem{account: account, incMB: incMB})
 					}
 				}
 			}
 			if commitErr := tx.Commit(); commitErr != nil {
 				_ = tx.Rollback()
 				updatedCount = 0
+				settled = nil
 			}
 		} else {
 			for account, incBytes := range aggregated {
@@ -817,9 +824,30 @@ func (s *Server) handleNodeTraffic(w http.ResponseWriter, r *http.Request) {
 				if err == nil {
 					if aff, _ := res.RowsAffected(); aff > 0 {
 						updatedCount++
+						settled = append(settled, settledItem{account: account, incMB: incMB})
 					}
 				}
 			}
+		}
+	}
+
+	// Write isolated per-user traffic settlement audit logs
+	for _, item := range settled {
+		var resolvedUser string
+		if err := d.QueryRow("SELECT username FROM users WHERE email = ? OR username = ? LIMIT 1", item.account, item.account).Scan(&resolvedUser); err == nil && resolvedUser != "" {
+			db.Get().AddUserAuditLog(
+				resolvedUser,
+				"traffic",
+				"TRAFFIC_SETTLED",
+				"info",
+				n.IP,
+				"",
+				n.NodeID,
+				n.Name,
+				item.incMB,
+				"",
+				fmt.Sprintf("节点 [%s] 上报流量结算 +%.2f MB", n.Name, item.incMB),
+			)
 		}
 	}
 

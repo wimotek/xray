@@ -411,6 +411,21 @@ func (s *Store) createSchema() error {
 				message TEXT,
 				created_at VARCHAR(64) DEFAULT ''
 			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
+			`CREATE TABLE IF NOT EXISTS user_audit_logs (
+				id INT AUTO_INCREMENT PRIMARY KEY,
+				username VARCHAR(128) NOT NULL,
+				category VARCHAR(32) NOT NULL,
+				action VARCHAR(64) DEFAULT '',
+				level VARCHAR(32) DEFAULT 'info',
+				ip VARCHAR(128) DEFAULT '',
+				user_agent VARCHAR(255) DEFAULT '',
+				node_id VARCHAR(128) DEFAULT '',
+				node_name VARCHAR(255) DEFAULT '',
+				amount_mb DOUBLE DEFAULT 0,
+				card_code VARCHAR(128) DEFAULT '',
+				detail TEXT,
+				created_at VARCHAR(64) DEFAULT ''
+			) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4`,
 			`CREATE TABLE IF NOT EXISTS kv_cache (
 				cache_key VARCHAR(191) PRIMARY KEY,
 				cache_val LONGTEXT,
@@ -530,6 +545,21 @@ func (s *Store) createSchema() error {
 				message TEXT DEFAULT '',
 				created_at TEXT DEFAULT ''
 			)`,
+			`CREATE TABLE IF NOT EXISTS user_audit_logs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				username TEXT NOT NULL,
+				category TEXT NOT NULL,
+				action TEXT DEFAULT '',
+				level TEXT DEFAULT 'info',
+				ip TEXT DEFAULT '',
+				user_agent TEXT DEFAULT '',
+				node_id TEXT DEFAULT '',
+				node_name TEXT DEFAULT '',
+				amount_mb REAL DEFAULT 0,
+				card_code TEXT DEFAULT '',
+				detail TEXT DEFAULT '',
+				created_at TEXT DEFAULT ''
+			)`,
 			`CREATE TABLE IF NOT EXISTS kv_cache (
 				cache_key TEXT PRIMARY KEY,
 				cache_val TEXT DEFAULT '',
@@ -559,6 +589,8 @@ func (s *Store) ensureIndexes() {
 			"CREATE INDEX idx_users_referral_code ON users(referral_code)",
 			"CREATE INDEX idx_cards_used_created ON cards(is_used, created_at)",
 			"CREATE INDEX idx_audit_logs_created ON audit_logs(created_at)",
+			"CREATE INDEX idx_user_audit_user_cat_created ON user_audit_logs(username, category, created_at)",
+			"CREATE INDEX idx_user_audit_created ON user_audit_logs(created_at)",
 			"CREATE INDEX idx_notify_logs_user_type ON notify_logs(username, warn_type)",
 			"CREATE INDEX idx_kv_cache_expire ON kv_cache(expire_at)",
 		}
@@ -573,6 +605,8 @@ func (s *Store) ensureIndexes() {
 		"CREATE INDEX IF NOT EXISTS idx_users_referral_code ON users(referral_code)",
 		"CREATE INDEX IF NOT EXISTS idx_cards_used_created ON cards(is_used, created_at)",
 		"CREATE INDEX IF NOT EXISTS idx_audit_logs_created ON audit_logs(created_at)",
+		"CREATE INDEX IF NOT EXISTS idx_user_audit_user_cat_created ON user_audit_logs(username, category, created_at)",
+		"CREATE INDEX IF NOT EXISTS idx_user_audit_created ON user_audit_logs(created_at)",
 		"CREATE INDEX IF NOT EXISTS idx_notify_logs_user_type ON notify_logs(username, warn_type)",
 		"CREATE INDEX IF NOT EXISTS idx_kv_cache_expire ON kv_cache(expire_at)",
 	}
@@ -955,6 +989,26 @@ func (s *Store) AddAuditLog(level, eventType, nodeID, nodeName, ip, message stri
 	_, _ = d.Exec(
 		"INSERT INTO audit_logs (level, event_type, node_id, node_name, ip, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
 		level, eventType, nodeID, nodeName, ip, message, nowStr,
+	)
+}
+
+func (s *Store) AddUserAuditLog(username, category, action, level, ip, userAgent, nodeID, nodeName string, amountMB float64, cardCode, detail string) {
+	d := s.DB()
+	if d == nil || strings.TrimSpace(username) == "" {
+		return
+	}
+	if level == "" {
+		level = "info"
+	}
+	if len(userAgent) > 220 {
+		userAgent = userAgent[:220]
+	}
+	nowStr := time.Now().Format("2006-01-02 15:04:05")
+	_, _ = d.Exec(
+		`INSERT INTO user_audit_logs
+			(username, category, action, level, ip, user_agent, node_id, node_name, amount_mb, card_code, detail, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		username, category, action, level, ip, userAgent, nodeID, nodeName, amountMB, cardCode, detail, nowStr,
 	)
 }
 
