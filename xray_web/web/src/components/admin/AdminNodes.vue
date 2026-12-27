@@ -1,20 +1,43 @@
 <template>
   <div class="cyber-card tab-content-card">
+    <!-- 顶部 KPI 概览条 -->
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div class="kpi-label">已准入节点</div>
+        <div class="kpi-value">{{ approvedNodes.length }}</div>
+        <div class="kpi-sub">已通过 Ed25519 公钥锁定的集群节点</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">在线健康</div>
+        <div class="kpi-value is-ok">{{ onlineApprovedCount }}</div>
+        <div class="kpi-sub">正常心跳且已纳入自动订阅</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">待审批隔离</div>
+        <div class="kpi-value" :class="pendingNodes.length > 0 ? 'is-warn' : ''">{{ pendingNodes.length }}</div>
+        <div class="kpi-sub">零信任隔离池待审核节点</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Hy2 双协议</div>
+        <div class="kpi-value is-accent">{{ hy2EnabledCount }}</div>
+        <div class="kpi-sub">已启用 Hysteria2 UDP 加速节点</div>
+      </div>
+    </div>
+
     <!-- ========================================================================= -->
-    <!-- 1. 顶栏：集群引导令牌与 TOFU 总开关 + 免审核子开关 (严格还原图二层级) -->
+    <!-- 1. 顶栏：集群引导令牌与 TOFU 总开关 + 免审核子开关 -->
     <!-- ========================================================================= -->
     <div class="cluster-security-banner">
       <!-- 左侧：集群引导令牌 (Cluster Token) -->
       <div class="banner-left">
         <div class="token-title-row">
-          <span class="shield-icon">🛡️</span>
-          <b style="color: var(--text-primary); font-size: 13px;">集群引导令牌 (Cluster Token):</b>
+          <b style="color: var(--text-primary); font-size: 13px;">集群引导令牌 (Cluster Token)</b>
           <span class="cluster-token-code">{{ !nodesLoaded && !clusterInfo.cluster_token ? '加载中...' : maskedClusterToken }}</span>
           <button class="btn-banner-action" title="一键复制集群通信令牌" @click="copyText(clusterInfo.cluster_token, '集群通信令牌')">
-            📋 复制令牌
+            复制令牌
           </button>
           <button class="btn-banner-reset" title="轮换重置令牌 (已在线节点不受影响)" @click="handleRegenerateClusterToken">
-            🔄 轮换重置
+            轮换重置
           </button>
         </div>
         <div class="banner-hint">
@@ -28,56 +51,47 @@
           <!-- 主开关：TOFU 首次信任接入 -->
           <div class="switch-row main-switch-row">
             <div class="switch-info">
-              <span class="lightning-icon">⚡</span>
-              <span class="switch-label-text">TOFU 首次信任接入:</span>
+              <span class="switch-label-text">TOFU 首次信任接入</span>
               <span class="switch-status-pill" :class="clusterInfo.tofu_enabled ? 'pill-active' : 'pill-disabled'">
-                {{ clusterInfo.tofu_enabled ? '🟢 总开关已开启' : '🔴 总开关已关闭' }}
+                {{ clusterInfo.tofu_enabled ? '已开启' : '已关闭' }}
               </span>
             </div>
-            <label class="switch-btn-wrap">
-              <input type="checkbox" v-model="clusterInfo.tofu_enabled" @change="handleToggleTofuEnabled" />
-              <span class="switch-btn-text" :class="{ active: clusterInfo.tofu_enabled }">
-                <span class="check-icon">{{ clusterInfo.tofu_enabled ? '✓' : '' }}</span>
-                {{ clusterInfo.tofu_enabled ? '启用中' : '已停用' }}
-              </span>
-            </label>
+            <ToggleSwitch
+              v-model="clusterInfo.tofu_enabled"
+              label="切换 TOFU 首次信任接入"
+              @change="handleToggleTofuEnabled"
+            />
           </div>
 
           <!-- 子开关：新节点免审核准入 (依赖主开关) -->
           <div class="switch-row sub-switch-row">
             <div class="switch-info">
               <span class="sub-tree-prefix">└─</span>
-              <span class="switch-label-text">新节点免审核准入:</span>
+              <span class="switch-label-text">新节点免审核准入</span>
               <span v-if="!clusterInfo.tofu_enabled" class="switch-status-pill pill-warning">
-                ⚠️ 需先开启 TOFU
+                需先开启 TOFU
               </span>
               <span v-else class="switch-status-pill" :class="clusterInfo.auto_approve ? 'pill-active' : 'pill-amber'">
-                {{ clusterInfo.auto_approve ? '🟢 免审核直连' : '🔒 待审隔离' }}
+                {{ clusterInfo.auto_approve ? '免审核直连' : '待审隔离' }}
               </span>
             </div>
-            <label class="switch-btn-wrap" :class="{ disabled: !clusterInfo.tofu_enabled }">
-              <input
-                type="checkbox"
-                v-model="clusterInfo.auto_approve"
-                :disabled="!clusterInfo.tofu_enabled"
-                @change="handleToggleAutoApprove"
-              />
-              <span class="switch-btn-text" :class="{ active: clusterInfo.auto_approve && clusterInfo.tofu_enabled }">
-                <span class="check-icon">{{ clusterInfo.auto_approve && clusterInfo.tofu_enabled ? '✓' : '' }}</span>
-                {{ clusterInfo.auto_approve && clusterInfo.tofu_enabled ? '免审上线' : '待审隔离' }}
-              </span>
-            </label>
+            <ToggleSwitch
+              v-model="clusterInfo.auto_approve"
+              :disabled="!clusterInfo.tofu_enabled"
+              label="切换新节点免审核准入"
+              @change="handleToggleAutoApprove"
+            />
           </div>
         </div>
 
         <button class="btn-banner-deploy" @click="currentSubTab = 'deploy'" title="跳转到 Docker 部署脚本与参数">
-          💻 Docker 部署脚本与参数 →
+          Docker 部署脚本与参数 →
         </button>
       </div>
     </div>
 
     <!-- ========================================================================= -->
-    <!-- 2. 二级选项卡导航 (严格还原图二样式与徽章) -->
+    <!-- 2. 二级选项卡导航 -->
     <!-- ========================================================================= -->
     <div class="sub-nav-tabs">
       <button
@@ -85,14 +99,14 @@
         :class="{ active: currentSubTab === 'approved' }"
         @click="currentSubTab = 'approved'"
       >
-        🌐 已准入节点集群{{ showInitialNodesLoading ? '' : ` (${approvedNodes.length})` }}
+        已准入节点集群{{ showInitialNodesLoading ? '' : ` (${approvedNodes.length})` }}
       </button>
       <button
         class="sub-tab-btn"
         :class="{ active: currentSubTab === 'pending' }"
         @click="currentSubTab = 'pending'"
       >
-        🟡 待审批节点隔离区
+        待审批节点隔离区
         <span v-if="pendingNodes.length > 0" class="sub-count-badge badge-amber">
           {{ pendingNodes.length }}
         </span>
@@ -102,7 +116,7 @@
         :class="{ active: currentSubTab === 'audit' }"
         @click="currentSubTab = 'audit'"
       >
-        📜 节点安全审计流水
+        节点安全审计流水
         <span v-if="auditLogsList.length > 0" class="sub-count-badge badge-slate">
           {{ auditLogsList.length }}
         </span>
@@ -112,7 +126,7 @@
         :class="{ active: currentSubTab === 'deploy' }"
         @click="currentSubTab = 'deploy'"
       >
-        💻 Docker 部署脚本与参数
+        Docker 部署脚本与参数
       </button>
     </div>
 
@@ -122,15 +136,15 @@
     <div v-if="currentSubTab === 'approved'">
       <div class="card-header" style="margin-top: 15px; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <h3>🌐 已准入节点集群治理与多端调度</h3>
+          <h3>已准入节点集群治理与多端调度</h3>
           <span class="badge badge-ready">
-            {{ showInitialNodesLoading ? '⏳ 加载节点中...' : `${approvedNodes.length} 个节点运行中` }}
+            {{ showInitialNodesLoading ? '加载节点中...' : `${approvedNodes.length} 个节点` }}
           </span>
         </div>
         <div style="display: flex; align-items: center; gap: 10px;">
-          <span style="font-size: 11px; color: #34d399; font-weight: 600;">🟢 自动轮询中 (每30秒更新)</span>
+          <span style="font-size: 11px; color: var(--badge-ready-fg); font-weight: 600;">自动轮询中 (30s)</span>
           <button class="btn-sm btn-action" :disabled="pingingAll" @click="handlePingAllNodes">
-            {{ pingingAll ? '⏳ 正在测活...' : '⚡ 立即检测全部节点心跳' }}
+            {{ pingingAll ? '正在测活...' : '检测全部心跳' }}
           </button>
         </div>
       </div>
@@ -141,19 +155,19 @@
           v-model="nodeSearchQuery"
           type="text"
           class="cyber-input node-filter-search"
-          placeholder="🔍 搜索节点名称、IP、SNI 或 Node ID..."
+          placeholder="搜索节点名称、IP、SNI 或 Node ID..."
         />
         <select v-model="nodeCoreFilter" class="cyber-select node-filter-select">
           <option value="all">全部内核</option>
-          <option value="xray">💠 仅 Xray</option>
-          <option value="singbox">⚡ 仅 Sing-box</option>
+          <option value="xray">仅 Xray</option>
+          <option value="singbox">仅 Sing-box</option>
         </select>
         <select v-model="nodeFeatureFilter" class="cyber-select node-filter-select">
           <option value="all">全部状态</option>
-          <option value="online">🟢 在线正常</option>
-          <option value="offline">🔴 异常 / 离线</option>
-          <option value="hy2">🌀 已启用 Hy2</option>
-          <option value="cn_restricted">🚫 含回国限制</option>
+          <option value="online">在线正常</option>
+          <option value="offline">异常 / 离线</option>
+          <option value="hy2">已启用 Hy2</option>
+          <option value="cn_restricted">含回国限制</option>
         </select>
         <button
           v-if="hasActiveNodeFilter"
@@ -213,22 +227,22 @@
                     {{ formatCnPolicyBadge(node) }}
                   </span>
                 </div>
-                <div style="font-size: 11px; color: #38bdf8; font-family: var(--font-mono);">{{ node.ip }}:{{ node.port }}</div>
+                <div style="font-size: 11px; color: var(--accent); font-family: var(--font-mono);">{{ node.ip }}:{{ node.port }}</div>
               </td>
 
               <!-- 准入状态 -->
               <td>
                 <span class="badge badge-approved" title="节点已通过身份认证并锁定">
-                  🛡️ 已准入
+                  已准入
                 </span>
               </td>
 
-              <!-- SNI 伪装域名 (恢复展示主 SNI 与多 SNI 数量，端口已在第一列地址中展示) -->
+              <!-- SNI 伪装域名 -->
               <td>
-                <div style="font-family: var(--font-mono); font-size: 12px; color: #38bdf8; font-weight: 600;">
+                <div style="font-family: var(--font-mono); font-size: 12px; color: var(--accent); font-weight: 600;">
                   {{ node.sni || 'www.amd.com' }}
                 </div>
-                <div v-if="getServerNamesCount(node) > 1" style="font-size: 10px; color: #64748b; margin-top: 2px;">
+                <div v-if="getServerNamesCount(node) > 1" style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">
                   多SNI: {{ getServerNamesCount(node) }} 个
                 </div>
               </td>
@@ -236,13 +250,13 @@
               <!-- 开放范围策略 -->
               <td>
                 <span v-if="node.status === 0" class="badge badge-disabled">
-                  🚫 服务已停
+                  服务已停
                 </span>
                 <span v-else-if="node.allow_all === 1" class="badge badge-public">
-                  🌐 全体公开
+                  全体公开
                 </span>
                 <span v-else class="badge badge-restricted" :title="`组: ${node.allowed_groups || '无'} | 人: ${node.allowed_users || '无'}`">
-                  🎯 定向授权 ({{ getScopeSummary(node) }})
+                  定向授权 ({{ getScopeSummary(node) }})
                 </span>
               </td>
 
@@ -251,15 +265,15 @@
                 <div v-if="node.pbk && node.pbk.length === 43" class="pbk-box">
                   <span class="pbk-clean-text" :title="`完整公钥: ${node.pbk}`">{{ formatPbk(node.pbk) }}</span>
                   <button type="button" class="btn-copy-icon" title="点击复制完整公钥" @click.stop.prevent="copyText(node.pbk, '节点公钥')">
-                    📋
+                    复制
                   </button>
                 </div>
                 <div v-else>
-                  <span class="text-muted" style="font-size: 11px;">⚠️ 待回传</span>
+                  <span class="text-muted" style="font-size: 11px;">待回传</span>
                 </div>
               </td>
 
-              <!-- 健康与心跳 (单行徽章，鼠标移入展示心跳时间，点击直接发起测活) -->
+              <!-- 健康与心跳 -->
               <td>
                 <div
                   class="heartbeat-badge clickable-heartbeat"
@@ -275,7 +289,7 @@
                 </div>
                 <div
                   v-if="node.status !== 0 && node.sub_eligible === false"
-                  style="font-size: 10px; color: #f87171; margin-top: 3px;"
+                  style="font-size: 10px; color: var(--badge-used-fg); margin-top: 3px;"
                   :title="node.sub_exclude_reason || '异常节点已自动从订阅剔除'"
                 >
                   已从订阅剔除
@@ -284,10 +298,10 @@
 
               <td style="text-align: right;">
                 <div class="action-btn-row" style="justify-content: flex-end;">
-                  <button class="btn-sm btn-edit" @click="openConfigModal(node)">⚙️ 配置</button>
-                  <button class="btn-sm btn-perm" @click="openPermModal(node)">🔐 权限</button>
-                  <button class="btn-sm btn-reset" @click="handleForceResync(node.node_id)" title="清空公钥让节点重新上报">🔄 接纳</button>
-                  <button class="btn-sm btn-del" @click="handleRevokeDelete(node.node_id)" title="从集群中删除该节点">🗑️</button>
+                  <button class="btn-sm btn-edit" @click="openConfigModal(node)">配置</button>
+                  <button class="btn-sm btn-perm" @click="openPermModal(node)">权限</button>
+                  <button class="btn-sm btn-reset" @click="handleForceResync(node.node_id)" title="清空公钥让节点重新上报">接纳</button>
+                  <button class="btn-sm btn-del" @click="handleRevokeDelete(node.node_id)" title="从集群中删除该节点">删除</button>
                 </div>
               </td>
             </tr>
@@ -1028,6 +1042,7 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted, onActivated, onDeactivated } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import ToggleSwitch from '../common/ToggleSwitch.vue'
 
 const props = defineProps({
   adminNodes: { type: Array, default: () => [] },
@@ -1078,6 +1093,12 @@ const clusterInfo = reactive({
 
 const approvedNodes = computed(() => localNodes.value.filter(n => n.is_approved === undefined || n.is_approved === 1))
 const pendingNodes = computed(() => localNodes.value.filter(n => n.is_approved === 0))
+const onlineApprovedCount = computed(() =>
+  approvedNodes.value.filter((n) => n.status !== 0 && !getHeartbeatInfo(n).isOffline && n.sub_eligible !== false).length
+)
+const hy2EnabledCount = computed(() =>
+  approvedNodes.value.filter((n) => Number(n.hy2_enabled || 0) === 1 && Number(n.hy2_port || 0) > 0 && n.net_mode !== 'reverse_wss').length
+)
 
 const nodeSearchQuery = ref('')
 const nodeCoreFilter = ref('all')
@@ -2355,181 +2376,122 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .pill-active {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
 }
 
 .pill-disabled {
-  background: rgba(239, 68, 68, 0.15);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--badge-used-bg);
+  color: var(--badge-used-fg);
+  border: 1px solid var(--badge-used-border);
 }
 
 .pill-amber {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .pill-warning {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-}
-
-.switch-btn-wrap {
-  cursor: pointer;
-}
-
-.switch-btn-wrap input {
-  display: none;
-}
-
-.switch-btn-wrap.disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-.switch-btn-text {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  padding: 3px 10px;
-  background: var(--bg-subtle);
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  font-size: 11px;
-  color: var(--text-secondary);
-  transition: all 0.2s;
-  user-select: none;
-}
-
-.switch-btn-text.active {
-  background: var(--badge-ready-bg);
-  border-color: var(--badge-ready-fg);
-  color: var(--badge-ready-fg);
-  font-weight: 600;
-}
-
-.check-icon {
-  font-weight: bold;
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .btn-banner-action {
   appearance: none;
-  -webkit-appearance: none;
-  padding: 4px 12px;
+  padding: 5px 12px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  color: #ffffff;
+  border-radius: 7px;
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  box-shadow: 0 2px 6px rgba(2, 132, 199, 0.3);
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
 }
 .btn-banner-action:hover {
-  background: linear-gradient(135deg, #38bdf8 0%, #0284c7 100%);
-  border-color: #38bdf8;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(56, 189, 248, 0.4);
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
 }
 
 .btn-banner-reset {
   appearance: none;
-  -webkit-appearance: none;
-  padding: 4px 12px;
+  padding: 5px 12px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid rgba(245, 158, 11, 0.4);
-  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
-  color: #ffffff;
+  border-radius: 7px;
+  border: 1px solid var(--badge-warn-border);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  box-shadow: 0 2px 6px rgba(217, 119, 6, 0.3);
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
 }
 .btn-banner-reset:hover {
-  background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
-  border-color: #f59e0b;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.4);
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
 }
 
 .btn-banner-deploy {
   appearance: none;
-  -webkit-appearance: none;
-  padding: 8px 16px;
+  padding: 8px 14px;
   font-size: 12px;
   font-weight: 600;
-  border-radius: 6px;
-  border: 1px solid rgba(56, 189, 248, 0.4);
-  background: linear-gradient(135deg, #0284c7 0%, #1e40af 100%);
+  border-radius: 8px;
+  border: 1px solid var(--accent);
+  background: var(--accent);
   color: #ffffff;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  transition: all 0.2s ease;
-  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.3);
+  transition: all 0.15s ease;
 }
 .btn-banner-deploy:hover {
-  background: linear-gradient(135deg, #38bdf8 0%, #2563eb 100%);
-  border-color: #38bdf8;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(56, 189, 248, 0.45);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 .btn-xs {
   appearance: none;
-  -webkit-appearance: none;
   padding: 3px 8px;
   font-size: 11px;
   border-radius: 6px;
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--border-subtle);
   cursor: pointer;
   white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 4px;
   font-weight: 600;
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
   user-select: none;
-}
-.btn-action {
-  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
-  border-color: rgba(56, 189, 248, 0.4);
-  color: #ffffff;
-}
-.btn-reset {
-  background: linear-gradient(135deg, #d97706 0%, #b45309 100%);
-  border-color: rgba(245, 158, 11, 0.4);
-  color: #ffffff;
 }
 
 .modal-close-btn {
   appearance: none;
-  -webkit-appearance: none;
   background: transparent;
   border: none;
-  color: #94a3b8;
+  color: var(--text-muted);
   font-size: 18px;
   cursor: pointer;
   padding: 4px 8px;
   border-radius: 6px;
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
   line-height: 1;
 }
 .modal-close-btn:hover {
-  color: #f87171;
-  background: rgba(239, 68, 68, 0.15);
+  color: var(--badge-used-fg);
+  background: var(--badge-used-bg);
 }
 
 .btn-copy-tag {
@@ -2668,15 +2630,14 @@ const handleRevokeDelete = async (nodeId) => {
   cursor: not-allowed;
 }
 
-/* 交互式心跳徽标 (点击立即测活，悬停发光) */
 .clickable-heartbeat {
   cursor: pointer;
   user-select: none;
-  transition: all 0.2s ease;
+  transition: all 0.15s ease;
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 11px;
+  padding: 4px 10px;
   border-radius: 9999px;
   font-size: 12px;
   font-weight: 600;
@@ -2684,18 +2645,11 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .clickable-heartbeat:hover:not(.badge-disabled) {
-  transform: translateY(-1px);
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.35);
-  border-color: #38bdf8;
-  filter: brightness(1.15);
-}
-
-.clickable-heartbeat:active:not(.badge-disabled) {
-  transform: translateY(0);
+  border-color: var(--accent);
 }
 
 .clickable-heartbeat.is-pinging {
-  opacity: 0.8;
+  opacity: 0.75;
   cursor: wait;
 }
 
@@ -2703,22 +2657,24 @@ const handleRevokeDelete = async (nodeId) => {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 10px;
-  font-weight: bold;
+  font-weight: 700;
 }
 
 .badge-amber {
-  background: #f59e0b;
-  color: #0f172a;
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .badge-slate {
-  background: #334155;
-  color: #f8fafc;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
 }
 
 .header-right-note {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--text-muted);
 }
 
 /* 网络模式徽章 */
@@ -2726,26 +2682,26 @@ const handleRevokeDelete = async (nodeId) => {
   font-size: 10px;
   padding: 1px 6px;
   border-radius: 4px;
-  font-weight: 500;
+  font-weight: 600;
 }
 
 .pill-direct {
-  background: rgba(14, 165, 233, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(14, 165, 233, 0.3);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .pill-wss {
-  background: rgba(168, 85, 247, 0.15);
-  color: #c084fc;
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 /* 待审隔离区提示框 */
 .quarantine-alert-box {
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  border-radius: 8px;
+  background: var(--badge-warn-bg);
+  border: 1px solid var(--badge-warn-border);
+  border-radius: 10px;
   padding: 14px 18px;
   margin-top: 14px;
 }
@@ -2772,14 +2728,14 @@ const handleRevokeDelete = async (nodeId) => {
 .deploy-tab-box {
   background: var(--bg-subtle);
   border: 1px solid var(--border-subtle);
-  border-radius: 8px;
+  border-radius: 10px;
   padding: 18px;
   margin-top: 14px;
 }
 
 /* 待审隔离区行高亮 */
 .node-quarantine-row {
-  background: rgba(245, 158, 11, 0.05);
+  background: var(--badge-warn-bg);
   border-left: 3px solid #f59e0b;
 }
 
@@ -2820,23 +2776,27 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .badge-quarantine {
-  background: rgba(245, 158, 11, 0.2);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .badge-approved {
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .btn-approve {
-  background: linear-gradient(135deg, #10b981, #059669);
-  color: white;
-  border: none;
-  font-weight: 700;
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.4);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
+  font-weight: 600;
+}
+.btn-approve:hover {
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
 }
 
 .code-editor-box {
@@ -2857,30 +2817,32 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .badge-disabled {
-  background: rgba(239, 68, 68, 0.15);
-  color: #ef4444;
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--badge-used-bg);
+  color: var(--badge-used-fg);
+  border: 1px solid var(--badge-used-border);
 }
 
 .badge-public {
-  background: rgba(16, 185, 129, 0.15);
-  color: #10b981;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
 }
 
 .badge-restricted {
-  background: rgba(245, 158, 11, 0.15);
-  color: #f59e0b;
-  border: 1px solid rgba(245, 158, 11, 0.3);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .btn-perm {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.4);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 .btn-perm:hover {
-  background: rgba(245, 158, 11, 0.3);
+  background: #d97706;
+  border-color: #d97706;
+  color: #ffffff;
 }
 
 .pbk-box {
@@ -2892,24 +2854,26 @@ const handleRevokeDelete = async (nodeId) => {
 .pbk-clean-text {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #38bdf8;
-  background: transparent !important;
-  border: none !important;
+  color: var(--accent);
+  background: transparent;
+  border: none;
   padding: 0;
 }
 
 .btn-copy-icon {
-  background: transparent;
-  border: none;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  border-radius: 4px;
   cursor: pointer;
-  font-size: 13px;
-  padding: 0 2px;
-  opacity: 0.75;
-  transition: opacity 0.2s, transform 0.2s;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  transition: all 0.15s ease;
 }
 .btn-copy-icon:hover {
-  opacity: 1;
-  transform: scale(1.2);
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .heartbeat-badge {
@@ -2917,9 +2881,9 @@ const handleRevokeDelete = async (nodeId) => {
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  border-radius: 12px;
+  border-radius: 9999px;
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   width: fit-content;
   cursor: pointer;
   white-space: nowrap;
@@ -2930,7 +2894,6 @@ const handleRevokeDelete = async (nodeId) => {
   height: 6px;
   border-radius: 50%;
   background: currentColor;
-  box-shadow: 0 0 6px currentColor;
 }
 
 .permission-sub-box {
@@ -3107,47 +3070,49 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .btn-sni-mini {
-  background: rgba(56, 189, 248, 0.14);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.4);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
   padding: 3px 9px;
 }
 .btn-sni-mini:hover:not(:disabled),
 .btn-sni-mini.active {
-  background: rgba(56, 189, 248, 0.28);
-  color: #e0f2fe;
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .btn-sni-verify {
-  background: rgba(16, 185, 129, 0.16);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.45);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
   padding: 6px 10px;
 }
 .btn-sni-verify:hover:not(:disabled) {
-  background: rgba(16, 185, 129, 0.28);
-  color: #ecfdf5;
+  background: #059669;
+  border-color: #059669;
+  color: #ffffff;
 }
 
 .btn-sni-del {
-  background: rgba(239, 68, 68, 0.14);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.4);
+  background: var(--badge-used-bg);
+  color: var(--badge-used-fg);
+  border: 1px solid var(--badge-used-border);
   padding: 6px 9px;
 }
 .btn-sni-del:hover:not(:disabled) {
-  background: rgba(239, 68, 68, 0.28);
-  color: #fef2f2;
+  background: #dc2626;
+  border-color: #dc2626;
+  color: #ffffff;
 }
 
 .btn-sni-add-confirm {
-  background: rgba(2, 132, 199, 0.85);
+  background: var(--accent);
   color: #ffffff;
-  border: 1px solid #38bdf8;
+  border: 1px solid var(--accent);
   padding: 5px 10px;
 }
 .btn-sni-add-confirm:hover:not(:disabled) {
-  background: #0284c7;
+  background: var(--accent-hover);
 }
 
 .btn-sni-mini:disabled,
@@ -3162,8 +3127,8 @@ const handleRevokeDelete = async (nodeId) => {
   margin-top: 8px;
   padding: 8px;
   border-radius: 6px;
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px dashed rgba(56, 189, 248, 0.35);
+  background: var(--bg-surface);
+  border: 1px dashed var(--accent-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -3287,9 +3252,9 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .btn-sni-prune {
-  background: rgba(245, 158, 11, 0.2);
-  color: #fde68a;
-  border: 1px solid rgba(245, 158, 11, 0.48);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
   border-radius: 4px;
   padding: 2px 7px;
   font-size: 10.5px;
@@ -3298,12 +3263,13 @@ const handleRevokeDelete = async (nodeId) => {
   white-space: nowrap;
 }
 .btn-sni-prune:hover {
-  background: rgba(245, 158, 11, 0.34);
+  background: #d97706;
+  color: #ffffff;
 }
 
 .sni-count-tag {
   font-size: 10.5px;
-  color: #7dd3fc;
+  color: var(--accent);
   font-family: var(--font-mono);
 }
 
@@ -3327,20 +3293,30 @@ const handleRevokeDelete = async (nodeId) => {
 }
 
 .pill-block-cn {
-  background: rgba(16, 185, 129, 0.14);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.32);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
 }
 
 .pill-partial-cn {
-  background: rgba(245, 158, 11, 0.15);
-  color: #fbbf24;
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
 }
 
 .pill-allow-cn {
-  background: rgba(56, 189, 248, 0.12);
-  color: #7dd3fc;
-  border: 1px solid rgba(56, 189, 248, 0.28);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
+}
+
+.kpi-value.is-ok {
+  color: var(--badge-ready-fg);
+}
+.kpi-value.is-warn {
+  color: var(--badge-warn-fg);
+}
+.kpi-value.is-accent {
+  color: var(--accent);
 }
 </style>

@@ -56,6 +56,15 @@
     <template v-else-if="currentUser.role === 'user'">
       <header class="app-topbar">
         <div class="topbar-left">
+          <button
+            type="button"
+            class="btn-logout-icon"
+            title="退出登录"
+            aria-label="退出登录"
+            @click="logout"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+          </button>
           <div class="brand-link">
             <div class="brand-logo-box">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
@@ -101,13 +110,24 @@
 
       <aside class="app-sidebar" :class="{ open: mobileMenuOpen }">
         <div class="sidebar-brand">
-          <div class="brand-link">
-            <div class="brand-logo-box">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-            </div>
-            <div class="brand-text-wrap">
-              <span class="brand-title">XrayPulse</span>
-              <span class="brand-sub">集群管理控制台</span>
+          <div class="sidebar-brand-left">
+            <button
+              type="button"
+              class="btn-logout-icon"
+              title="退出登录"
+              aria-label="退出登录"
+              @click="logout"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+            <div class="brand-link">
+              <div class="brand-logo-box">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              </div>
+              <div class="brand-text-wrap">
+                <span class="brand-title">XrayPulse</span>
+                <span class="brand-sub">集群管理控制台</span>
+              </div>
             </div>
           </div>
           <button
@@ -156,15 +176,45 @@
             <span class="sidebar-count">{{ !adminDataLoaded && adminDataLoading && adminCards.length === 0 ? '...' : adminCards.length }}</span>
           </button>
 
-          <button
-            type="button"
-            class="sidebar-item"
-            :class="{ active: activeTab === 'settings' }"
-            @click="selectAdminTab('settings')"
-          >
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>备份与全局设置</span>
-          </button>
+          <div class="sidebar-group">
+            <button
+              type="button"
+              class="sidebar-item"
+              :class="{ active: activeTab === 'settings' }"
+              :aria-expanded="settingsMenuOpen"
+              @click="toggleSettingsMenu"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>系统运维</span>
+              <svg
+                class="sidebar-chevron"
+                :class="{ open: settingsMenuOpen }"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+              >
+                <polyline points="6 9 12 15 18 9"/>
+              </svg>
+            </button>
+
+            <div v-show="settingsMenuOpen" class="sidebar-subnav">
+              <button
+                v-for="item in settingsSubNavItems"
+                :key="item.id"
+                type="button"
+                class="sidebar-subitem"
+                :class="{ active: activeTab === 'settings' && settingsSubTab === item.id }"
+                @click="selectSettingsSubTab(item.id)"
+              >
+                <span class="sidebar-subitem-left">{{ item.label }}</span>
+              </button>
+            </div>
+          </div>
         </nav>
 
         <div class="sidebar-footer">
@@ -184,6 +234,15 @@
           <div class="topbar-left">
             <button
               type="button"
+              class="btn-logout-icon mobile-menu-btn"
+              title="退出登录"
+              aria-label="退出登录"
+              @click="logout"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+            </button>
+            <button
+              type="button"
               class="icon-btn mobile-menu-btn"
               aria-label="打开导航"
               @click="mobileMenuOpen = true"
@@ -193,7 +252,12 @@
             <div class="topbar-breadcrumb">
               <span class="topbar-crumb-muted">控制台</span>
               <span class="topbar-crumb-muted">/</span>
-              <span class="topbar-crumb-current">{{ activeTabTitle }}</span>
+              <template v-if="activeTab === 'settings'">
+                <span class="topbar-crumb-muted">系统运维</span>
+                <span class="topbar-crumb-muted">/</span>
+                <span class="topbar-crumb-current">{{ activeSettingsSubMeta.label }}</span>
+              </template>
+              <span v-else class="topbar-crumb-current">{{ activeTabTitle }}</span>
             </div>
           </div>
 
@@ -232,6 +296,7 @@
               :adminDataLoaded="adminDataLoaded"
               :currentUser="currentUser"
               :adminPassword="adminPassword"
+              :activeSubTab="settingsSubTab"
               @copy="copyText"
               @open-qr="openQrModalFromChild"
               @reload-all="reloadAllAdminData"
@@ -285,7 +350,30 @@ const adminDataLoaded = ref(false)
 const isPureAdmin = ref(false)
 const systemNotice = ref('')
 const prefetchedCaptcha = ref(null)
-const activeTab = ref('nodes')
+const ADMIN_TAB_STORAGE_KEY = 'xray_admin_active_tab'
+const ADMIN_SUBTAB_STORAGE_KEY = 'xray_admin_settings_subtab'
+const VALID_ADMIN_TABS = new Set(['nodes', 'users', 'cards', 'settings'])
+const VALID_SETTINGS_SUBTABS = new Set(['backup', 'system', 'referral', 'notify', 'cache', 'cert', 'mcp'])
+
+const getSavedTab = () => {
+  try {
+    const saved = sessionStorage.getItem(ADMIN_TAB_STORAGE_KEY)
+    if (saved && VALID_ADMIN_TABS.has(saved)) return saved
+  } catch (_) {}
+  return 'nodes'
+}
+
+const getSavedSettingsSubTab = () => {
+  try {
+    const saved = sessionStorage.getItem(ADMIN_SUBTAB_STORAGE_KEY)
+    if (saved && VALID_SETTINGS_SUBTABS.has(saved)) return saved
+  } catch (_) {}
+  return 'backup'
+}
+
+const activeTab = ref(getSavedTab())
+const settingsSubTab = ref(getSavedSettingsSubTab())
+const settingsMenuOpen = ref(activeTab.value === 'settings')
 const mobileMenuOpen = ref(false)
 const adminPassword = ref('')
 const userToken = ref('')
@@ -304,6 +392,16 @@ const adminCards = ref([])
 const adminUsers = ref([])
 const adminNodes = ref([])
 
+const settingsSubNavItems = [
+  { id: 'backup', label: '备份与恢复', title: '数据库热备份与灾难恢复', desc: 'SQLite WAL 无锁热备与 MySQL 逻辑快照导入导出、定时轮替清理' },
+  { id: 'system', label: '系统公告', title: '系统公告与新用户配额', desc: '配置登录页实时运行通告与新注册用户默认赠送流量与有效天数' },
+  { id: 'referral', label: '推荐返利', title: '新用户注册推荐奖励', desc: '双向邀请流量与时长激励配置，支持防刷次数上限与一键同步公告' },
+  { id: 'notify', label: '消息推送', title: '发信服务与通知推送中枢', desc: '全站与定向用户消息投递、SMTP 发信参数、定时巡检与每月重置' },
+  { id: 'cache', label: '缓存引擎', title: '缓存引擎 (Redis / SQL)', desc: 'SQL Cache 与 Redis 加速模式热切换，实时探针延迟、版本、内存与连接状态' },
+  { id: 'cert', label: 'HTTPS 证书', title: 'HTTPS 证书与安全凭据', desc: '检查运行期 TLS/HTTPS 证书状态、外部权威证书挂载与自签名重建' },
+  { id: 'mcp', label: 'MCP / AI Agent', title: 'MCP / AI Agent 接入中枢', desc: '管理 Streamable HTTP 接入开关、读写权限边界与独立 Bearer 访问令牌' }
+]
+
 const activeTabMeta = {
   nodes: {
     title: '远程节点集群',
@@ -318,16 +416,52 @@ const activeTabMeta = {
     desc: '批量制卡、规格预览、按日期导出库存、清理已核销记录与 API 自动发卡对接'
   },
   settings: {
-    title: '数据库备份与全局设置',
+    title: '系统运维',
     desc: '双引擎热备份与恢复、前台系统公告、推荐返利、SMTP 通知、缓存引擎与 HTTPS 凭据'
   }
 }
 
-const activeTabTitle = computed(() => activeTabMeta[activeTab.value]?.title || '控制台')
-const activeTabDesc = computed(() => activeTabMeta[activeTab.value]?.desc || '')
+const activeSettingsSubMeta = computed(() =>
+  settingsSubNavItems.find((item) => item.id === settingsSubTab.value) || settingsSubNavItems[0]
+)
+
+const activeTabTitle = computed(() => {
+  if (activeTab.value === 'settings') return activeSettingsSubMeta.value.title
+  return activeTabMeta[activeTab.value]?.title || '控制台'
+})
+const activeTabDesc = computed(() => {
+  if (activeTab.value === 'settings') return activeSettingsSubMeta.value.desc
+  return activeTabMeta[activeTab.value]?.desc || ''
+})
+
+const persistAdminNav = (tab, subTab) => {
+  try {
+    sessionStorage.setItem(ADMIN_TAB_STORAGE_KEY, tab)
+    if (subTab) sessionStorage.setItem(ADMIN_SUBTAB_STORAGE_KEY, subTab)
+  } catch (_) {}
+}
 
 const selectAdminTab = (tab) => {
   activeTab.value = tab
+  persistAdminNav(tab, settingsSubTab.value)
+  mobileMenuOpen.value = false
+}
+
+const toggleSettingsMenu = () => {
+  if (activeTab.value !== 'settings') {
+    activeTab.value = 'settings'
+    settingsMenuOpen.value = true
+    persistAdminNav('settings', settingsSubTab.value)
+  } else {
+    settingsMenuOpen.value = !settingsMenuOpen.value
+  }
+}
+
+const selectSettingsSubTab = (subId) => {
+  activeTab.value = 'settings'
+  settingsSubTab.value = subId
+  settingsMenuOpen.value = true
+  persistAdminNav('settings', subId)
   mobileMenuOpen.value = false
 }
 

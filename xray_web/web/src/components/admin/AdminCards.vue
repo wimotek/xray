@@ -1,25 +1,47 @@
 <template>
   <div class="cyber-card tab-content-card">
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div class="kpi-label">卡密总数</div>
+        <div class="kpi-value">{{ adminCards.length }}</div>
+        <div class="kpi-sub">近期展示卡密库存流水</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">待售库存</div>
+        <div class="kpi-value is-ok">{{ unusedCardCount }}</div>
+        <div class="kpi-sub">未核销可用充值卡密</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">已核销</div>
+        <div class="kpi-value">{{ usedCardCount }}</div>
+        <div class="kpi-sub">已完成用户兑换激活</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">周期重置卡</div>
+        <div class="kpi-value is-accent">{{ monthlyCardCount }}</div>
+        <div class="kpi-sub">每月自动刷新配额套餐</div>
+      </div>
+    </div>
+
     <div class="sub-tab-nav">
       <button class="sub-tab-btn" :class="{ active: cardSubTab === 'inventory' }" @click="cardSubTab = 'inventory'">
-        📦 卡密制卡与库存管理
+        卡密制卡与库存管理
       </button>
       <button class="sub-tab-btn" :class="{ active: cardSubTab === 'api' }" @click="cardSubTab = 'api'">
-        🔌 API自动发卡
+        API 自动发卡
       </button>
     </div>
 
     <!-- 子卡 A: 批量制卡与库存 -->
     <div v-if="cardSubTab === 'inventory'" class="sub-tab-pane">
       <div class="card-header">
-        <h3>🛠️ 批量生成卡密</h3>
-        <!-- 一键快捷预设胶囊按钮组 -->
+        <h3>批量生成卡密</h3>
         <div class="preset-chip-group">
-          <span style="font-size: 11px; color: #64748b; margin-right: 4px;">快捷填表:</span>
-          <button class="chip-btn" @click="applyPreset('monthly_year')">📅 年卡 (每月50G)</button>
-          <button class="chip-btn" @click="applyPreset('monthly_month')">⚡ 月卡 (每月100G)</button>
-          <button class="chip-btn" @click="applyPreset('fixed_year')">📦 普通年卡 (固定1000G)</button>
-          <button class="chip-btn" @click="applyPreset('unlimited')">👑 永久不限流量</button>
+          <span style="font-size: 11px; color: var(--text-muted); margin-right: 4px;">快捷填表:</span>
+          <button class="chip-btn" @click="applyPreset('monthly_year')">年卡 (每月50G)</button>
+          <button class="chip-btn" @click="applyPreset('monthly_month')">月卡 (每月100G)</button>
+          <button class="chip-btn" @click="applyPreset('fixed_year')">普通年卡 (固定1000G)</button>
+          <button class="chip-btn" @click="applyPreset('unlimited')">永久不限流量</button>
         </div>
       </div>
       
@@ -42,9 +64,10 @@
           <input v-model.number="cardGenForm.count" type="number" class="cyber-input" />
         </div>
         <div class="gen-action-col">
-          <label class="radio-label">
-            <input type="checkbox" v-model="cardGenForm.is_monthly" /> 开启每月固定重置套餐
-          </label>
+          <div class="toggle-inline-wrap">
+            <ToggleSwitch v-model="cardGenForm.is_monthly" label="开启每月固定重置套餐" />
+            <span style="font-size: 12px; color: var(--text-primary); font-weight: 500;">每月固定重置</span>
+          </div>
           <button class="btn-cyber-success" :disabled="loading" @click="generateCards">立即批量制卡</button>
         </div>
       </div>
@@ -55,38 +78,38 @@
       </div>
 
       <div class="card-header" style="margin-top: 26px;">
-        <h3>📦 历史卡密库存与核销流水 (最新200条)</h3>
-        <button class="btn-cyber-refresh" @click="$emit('reload-all')">🔄 刷新列表</button>
+        <h3>历史卡密库存与核销流水 (最新200条)</h3>
+        <button class="btn-cyber-refresh" @click="$emit('reload-all')">刷新列表</button>
       </div>
 
       <!-- 工具栏 -->
       <div class="export-toolbar">
         <div class="date-filter-group">
-          <span class="filter-label">📅 筛选日期 (默认近1月):</span>
+          <span class="filter-label">筛选日期:</span>
           <input v-model="exportFilter.startDate" type="date" class="cyber-input date-input" />
-          <span style="color: #64748b;">至</span>
+          <span style="color: var(--text-muted);">至</span>
           <input v-model="exportFilter.endDate" type="date" class="cyber-input date-input" />
           <button class="btn-sm btn-action" @click="exportByDateRange">按范围导出</button>
         </div>
 
         <div class="export-actions-group">
           <button class="btn-sm btn-export-select" :disabled="selectedCards.length === 0" @click="exportSelectedCards">
-            ☑️ 导出已选 ({{ selectedCards.length }})
+            导出已选 ({{ selectedCards.length }})
           </button>
           <button class="btn-sm btn-cyber-success" @click="exportAllUnusedCards">
-            📋 导出全部未售
+            导出全部未售
           </button>
         </div>
 
         <div class="delete-actions-group">
           <button class="btn-sm btn-cyber-danger" @click="handleDeleteCardsByDate">
-            🗑️ 清理范围未售
+            清理范围未售
           </button>
           <button class="btn-sm btn-del" :disabled="selectedCards.length === 0" @click="handleDeleteSelectedCards">
-            🗑️ 删除已勾选 ({{ selectedCards.length }})
+            删除已勾选 ({{ selectedCards.length }})
           </button>
           <button class="btn-sm btn-reset" @click="handleDeleteInvalidCards">
-            🧹 清空已核销无效卡
+            清空已核销无效卡
           </button>
         </div>
       </div>
@@ -108,12 +131,12 @@
           </thead>
           <tbody>
             <tr v-if="adminDataLoading && !adminDataLoaded && adminCards.length === 0">
-              <td colspan="9" style="text-align: center; color: #38bdf8; padding: 28px;">
-                ⏳ 正在加载卡密库存列表，请稍候...
+              <td colspan="9" style="text-align: center; color: var(--accent); padding: 28px;">
+                正在加载卡密库存列表，请稍候...
               </td>
             </tr>
             <tr v-else-if="adminDataLoaded && adminCards.length === 0">
-              <td colspan="9" style="text-align: center; color: #64748b; padding: 28px;">
+              <td colspan="9" style="text-align: center; color: var(--text-muted); padding: 28px;">
                 暂无卡密记录，可在上方批量生成。
               </td>
             </tr>
@@ -121,35 +144,33 @@
               <td style="text-align: center;"><input type="checkbox" :value="c.code" v-model="selectedCards" /></td>
               <td class="font-mono text-cyan">{{ c.code }}</td>
               
-              <!-- 核心优化：使用 isMonthlyCard 兼容判断 -->
               <td>
                 <div v-if="isMonthlyCard(c)">
                   <b class="text-green" style="font-size: 14px;">
                     {{ c.traffic_gb === 0 ? '不限流量' : c.traffic_gb + ' GB / 每月' }}
                   </b>
-                  <div style="font-size: 10px; color: #34d399; margin-top: 2px;">⚡ 每月自动刷新满格</div>
+                  <div style="font-size: 10px; color: var(--badge-ready-fg); margin-top: 2px;">每月自动刷新满格</div>
                 </div>
                 <div v-else>
                   <b style="font-size: 13px; color: var(--text-primary);">
                     {{ c.traffic_gb === 0 ? '不限流量' : c.traffic_gb + ' GB' }}
                   </b>
-                  <div style="font-size: 10px; color: #64748b; margin-top: 2px;">一次性固定包</div>
+                  <div style="font-size: 10px; color: var(--text-muted); margin-top: 2px;">一次性固定包</div>
                 </div>
               </td>
 
-              <!-- 属性与时限列 -->
               <td>
                 <div v-if="isMonthlyCard(c)">
                   <span class="badge badge-monthly" style="font-weight: 700;">
-                    🔄 {{ getMonthlyCardBadge(c.days) }}
+                    {{ getMonthlyCardBadge(c.days) }}
                   </span>
-                  <div style="font-size: 11px; color: #38bdf8; margin-top: 3px; font-family: var(--font-mono);">
+                  <div style="font-size: 11px; color: var(--accent); margin-top: 3px; font-family: var(--font-mono);">
                     总服务时限: {{ c.days >= 3650 ? '永久' : c.days + ' 天' }}
                   </div>
                 </div>
                 <div v-else>
-                  <span class="badge" style="background: rgba(148, 163, 184, 0.15); color: #94a3b8;">普通固定包</span>
-                  <div style="font-size: 11px; color: #64748b; margin-top: 3px; font-family: var(--font-mono);">
+                  <span class="badge badge-fixed-pack">普通固定包</span>
+                  <div style="font-size: 11px; color: var(--text-muted); margin-top: 3px; font-family: var(--font-mono);">
                     时限: {{ c.days >= 3650 ? '永久' : c.days + ' 天' }}
                   </div>
                 </div>
@@ -157,7 +178,7 @@
 
               <td><span class="badge" :class="c.is_used ? 'badge-used' : 'badge-ready'">{{ c.is_used ? '已核销' : '待售/有效' }}</span></td>
               <td class="text-muted" style="white-space: nowrap;">{{ c.created_at || '早期' }}</td>
-              <td style="white-space: nowrap; font-size: 11px; color: #38bdf8;">{{ c.used_at || '-' }}</td>
+              <td style="white-space: nowrap; font-size: 11px; color: var(--accent);">{{ c.used_at || '-' }}</td>
               <td>{{ c.used_by || '-' }}</td>
               <td><button class="btn-sm btn-action" @click="$emit('copy', c.code)">复制</button></td>
             </tr>
@@ -170,26 +191,26 @@
     <div v-else-if="cardSubTab === 'api'" class="sub-tab-pane">
       <div class="panel-card">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; border-bottom: 1px solid var(--border-subtle); padding-bottom: 10px;">
-          <h4 style="margin: 0; font-size: 16px; color: var(--accent);">🔌 API自动发卡</h4>
-          <label class="radio-label" style="font-weight: 600;">
-            <input type="checkbox" v-model="fakaEnable" @change="saveFakaSettings" />
-            <span :style="{ color: fakaEnable ? '#10b981' : '#ef4444' }">
-              {{ fakaEnable ? '🟢 接口运行中' : '🔴 接口已停用' }}
+          <h4 style="margin: 0; font-size: 16px; color: var(--text-primary);">API 自动发卡</h4>
+          <div class="toggle-inline-wrap">
+            <span style="font-size: 12px; font-weight: 600;" :style="{ color: fakaEnable ? 'var(--badge-ready-fg)' : 'var(--badge-used-fg)' }">
+              {{ fakaEnable ? '接口运行中' : '接口已停用' }}
             </span>
-          </label>
+            <ToggleSwitch v-model="fakaEnable" label="切换发卡 API 接口开关" @change="saveFakaSettings" />
+          </div>
         </div>
 
         <div class="form-item">
-          <label>API 通信验证 TOKEN (密钥)：</label>
+          <label>API 通信验证 TOKEN (密钥)</label>
           <div style="display: flex; gap: 8px;">
             <input v-model="fakaToken" type="text" class="cyber-input font-mono" placeholder="自定义出卡令牌" />
-            <button class="btn-sm btn-action" @click="generateRandomToken">🎲 随机</button>
+            <button class="btn-sm btn-action" @click="generateRandomToken">随机</button>
             <button class="btn-sm btn-cyber-success" @click="saveFakaSettings">保存</button>
           </div>
         </div>
 
         <div class="node-field" style="margin-top: 18px;">
-          <label>独角数卡发卡调用 URL (GET / POST)：</label>
+          <label>独角数卡发卡调用 URL (GET / POST)</label>
           <div class="code-display text-cyan">{{ fakaApiUrlSample }}</div>
         </div>
 
@@ -203,6 +224,7 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import ToggleSwitch from '../common/ToggleSwitch.vue'
 
 const props = defineProps({
   adminCards: { type: Array, default: () => [] },
@@ -231,6 +253,10 @@ const isMonthlyCard = (c) => {
     String(c.is_monthly).toLowerCase() === 'true'
   )
 }
+
+const unusedCardCount = computed(() => props.adminCards.filter((c) => !c.is_used).length)
+const usedCardCount = computed(() => props.adminCards.filter((c) => Boolean(c.is_used)).length)
+const monthlyCardCount = computed(() => props.adminCards.filter((c) => isMonthlyCard(c)).length)
 
 const getDefaultDateRange = () => {
   const now = new Date()
@@ -489,7 +515,20 @@ const handleDeleteInvalidCards = async () => {
 }
 .preview-tip-bar.highlight-monthly {
   color: var(--badge-ready-fg);
-  border-color: rgba(16, 185, 129, 0.4);
+  border-color: var(--badge-ready-border);
   background: var(--badge-ready-bg);
+}
+
+.badge-fixed-pack {
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+}
+
+.kpi-value.is-ok {
+  color: var(--badge-ready-fg);
+}
+.kpi-value.is-accent {
+  color: var(--accent);
 }
 </style>

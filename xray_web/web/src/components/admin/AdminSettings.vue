@@ -1,78 +1,20 @@
 <template>
   <div class="cyber-card tab-content-card">
-    <!-- 顶部操作条 -->
-    <div class="card-header" style="margin-bottom: 16px;">
-      <div>
-        <h3>⚙️ 系统通告、推荐返利、数据库自动备份与全局运维</h3>
-        <p class="card-desc">全站服务通告、新用户推荐奖励配置、自动化数据库热备份与灾难恢复、HTTPS 凭据状态中枢。</p>
+    <!-- 顶部操作条（子模块切换已统一收纳至左侧「系统运维」二级菜单） -->
+    <div class="settings-action-bar">
+      <div class="settings-status-pills">
+        <span class="tag-badge tag-blue">快照 {{ backupList.length }} 份</span>
+        <span
+          class="tag-badge"
+          :class="cacheState.status.backend === 'redis' ? 'tag-green' : (cacheState.status.configured && !cacheState.status.redis_healthy ? 'tag-warn' : 'tag-blue')"
+        >
+          缓存：{{ cacheState.status.backend === 'redis' ? 'Redis' : (cacheState.status.configured && !cacheState.status.redis_healthy ? 'Redis 已降级' : 'SQL Cache') }}
+        </span>
+        <span class="tag-badge" :class="mcpState.mcp_enabled ? 'tag-green' : 'tag-muted'">
+          MCP：{{ mcpState.mcp_enabled ? (mcpState.mcp_mode === 'readwrite' ? '读写已开' : '只读已开') : '未开启' }}
+        </span>
       </div>
-      <button class="btn-cyber-success" @click="saveAllSettings">💾 保存全局配置</button>
-    </div>
-
-    <!-- 子卡片选项卡导航 -->
-    <div class="sub-tab-nav">
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'backup' }"
-        @click="settingsSubTab = 'backup'"
-      >
-        🗄️ 数据库自动备份与灾难恢复
-        <span class="badge-count">{{ backupList.length }}份快照</span>
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'system' }"
-        @click="settingsSubTab = 'system'"
-      >
-        📢 系统通告与新用户配额
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'referral' }"
-        @click="settingsSubTab = 'referral'"
-      >
-        🎁 新用户注册推荐奖励
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'notify' }"
-        @click="settingsSubTab = 'notify'"
-      >
-        📧 发信服务与通知推送中枢
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'cache' }"
-        @click="openCacheSubTab"
-      >
-        ⚡ 缓存引擎 (Redis / SQL)
-        <span
-          class="badge-count"
-          :class="cacheState.status.backend === 'redis' ? 'badge-cache-redis' : (cacheState.status.configured && !cacheState.status.redis_healthy ? 'badge-cache-warn' : 'badge-cache-sql')"
-        >
-          {{ cacheState.status.backend === 'redis' ? 'Redis' : (cacheState.status.configured && !cacheState.status.redis_healthy ? '已降级' : 'SQL') }}
-        </span>
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'cert' }"
-        @click="settingsSubTab = 'cert'"
-      >
-        🔐 HTTPS 证书与安全凭据
-      </button>
-      <button
-        class="sub-tab-btn"
-        :class="{ active: settingsSubTab === 'mcp' }"
-        @click="openMcpSubTab"
-      >
-        🤖 MCP / AI Agent
-        <span
-          class="badge-count"
-          :class="mcpState.mcp_enabled ? 'badge-mcp-on' : 'badge-mcp-off'"
-        >
-          {{ mcpState.mcp_enabled ? (mcpState.mcp_mode === 'readwrite' ? '读写已开' : '只读已开') : '未开启' }}
-        </span>
-      </button>
+      <button class="btn-cyber-success" @click="saveAllSettings">保存全局配置</button>
     </div>
 
     <!-- ==================== 子卡 1：数据库自动备份与灾难恢复 ==================== -->
@@ -82,23 +24,26 @@
         <div class="panel-card">
           <div class="panel-card-header">
             <div class="panel-title-wrap">
-              <span class="panel-icon">⚡</span>
               <div>
                 <strong class="panel-title">双引擎数据库自动化热备份策略与配额限制</strong>
                 <div class="panel-sub">SQLite 自动使用原生 WAL 无锁热备 (.db)；MySQL 自动导出事务级逻辑快照 (.json)</div>
               </div>
             </div>
-            <label class="radio-label" style="margin: 0;">
-              <input type="checkbox" v-model="settingsForm.auto_backup_enabled" @change="saveAllSettings" />
-              <span :style="{ color: settingsForm.auto_backup_enabled ? '#10b981' : '#ef4444' }">
-                {{ settingsForm.auto_backup_enabled ? '🟢 定期自动备份开启' : '🔴 自动备份已暂停' }}
+            <div class="toggle-inline-wrap">
+              <span class="toggle-status-text" :class="settingsForm.auto_backup_enabled ? 'is-on' : 'is-off'">
+                {{ settingsForm.auto_backup_enabled ? '定期自动备份开启' : '自动备份已暂停' }}
               </span>
-            </label>
+              <ToggleSwitch
+                v-model="settingsForm.auto_backup_enabled"
+                label="切换定期自动备份"
+                @change="saveAllSettings"
+              />
+            </div>
           </div>
 
           <div class="strategy-grid">
             <div class="strategy-box">
-              <label>⏱️ 定期自动备份频次周期：</label>
+              <label>定期自动备份频次周期</label>
               <select v-model.number="settingsForm.backup_interval_hours" class="cyber-input" style="width: 100%;">
                 <option :value="6">每 6 小时自动备份一次</option>
                 <option :value="12">每 12 小时自动备份一次</option>
@@ -110,7 +55,7 @@
             </div>
 
             <div class="strategy-box">
-              <label>📦 备份数量限定 (保留最大份数)：</label>
+              <label>备份数量限定 (保留最大份数)</label>
               <div class="input-with-addon" style="width: 100%;">
                 <input v-model.number="settingsForm.backup_max_count" type="number" min="1" max="50" class="cyber-input" />
                 <span class="addon-text">份快照</span>
@@ -119,7 +64,7 @@
             </div>
 
             <div class="strategy-box">
-              <label>📅 上次备份执行时间：</label>
+              <label>上次备份执行时间</label>
               <div class="time-display font-mono">
                 {{ (loadingSettings && !backupsLoaded && !settingsForm.last_backup_time) ? '加载中...' : (settingsForm.last_backup_time || '尚未执行') }}
               </div>
@@ -128,14 +73,14 @@
           </div>
 
           <div class="backup-actions-bar">
-            <button class="btn-cyber-primary" @click="saveAllSettings">💾 保存备份策略</button>
-            <div style="display: flex; gap: 10px;">
+            <button class="btn-cyber-primary" @click="saveAllSettings">保存备份策略</button>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap;">
               <input type="file" ref="fileUploadRef" accept=".db,.sqlite,.json" style="display: none;" @change="handleUploadDbFile" />
               <button class="btn-cyber-action" :disabled="uploadingBackup" @click="$refs.fileUploadRef.click()">
-                {{ uploadingBackup ? '正在上传...' : '📤 上传 .db / .json 快照导入' }}
+                {{ uploadingBackup ? '正在上传...' : '上传 .db / .json 快照导入' }}
               </button>
               <button class="btn-cyber-success" :disabled="creatingBackup" @click="handleCreateBackupNow">
-                {{ creatingBackup ? '正在生成快照...' : '⚡ 立即创建热备份快照' }}
+                {{ creatingBackup ? '正在生成快照...' : '立即创建热备份快照' }}
               </button>
             </div>
           </div>
@@ -145,7 +90,6 @@
         <div class="panel-card">
           <div class="panel-card-header">
             <div class="panel-title-wrap">
-              <span class="panel-icon">🗃️</span>
               <div>
                 <strong class="panel-title">历史备份版本与灾难恢复控制台</strong>
                 <div class="panel-sub">
@@ -159,7 +103,7 @@
               </div>
             </div>
             <button class="btn-sm btn-action" :disabled="loadingBackups" @click="loadBackups">
-              {{ loadingBackups ? '⏳ 加载中...' : '🔄 刷新列表' }}
+              {{ loadingBackups ? '加载中...' : '刷新列表' }}
             </button>
           </div>
 
@@ -171,22 +115,22 @@
                   <th>类型</th>
                   <th>大小</th>
                   <th>生成时间</th>
-                  <th style="text-align: right; padding-right: 28px; width: 290px;">操作</th>
+                  <th style="text-align: right; padding-right: 16px; width: 260px;">操作</th>
                 </tr>
               </thead>
               <tbody>
                 <tr v-if="(loadingBackups || !backupsLoaded) && backupList.length === 0">
-                  <td colSpan="5" style="text-align: center; padding: 30px; color: #38bdf8;">
-                    ⏳ 正在加载历史备份快照列表，请稍候...
+                  <td colSpan="5" class="table-state-cell is-accent">
+                    正在加载历史备份快照列表，请稍候...
                   </td>
                 </tr>
                 <tr v-else-if="backupsLoadError && backupList.length === 0">
-                  <td colSpan="5" style="text-align: center; padding: 30px; color: #f59e0b;">
-                    ⚠️ 历史备份列表加载失败，请点击右上角「刷新列表」重试
+                  <td colSpan="5" class="table-state-cell is-warn">
+                    历史备份列表加载失败，请点击右上角「刷新列表」重试
                   </td>
                 </tr>
                 <tr v-else-if="backupList.length === 0">
-                  <td colSpan="5" style="text-align: center; padding: 30px; color: #64748b;">
+                  <td colSpan="5" class="table-state-cell">
                     暂无历史备份，请点击上方「立即创建热备份快照」
                   </td>
                 </tr>
@@ -197,17 +141,17 @@
                     </span>
                   </td>
                   <td>
-                    <span v-if="item.filename.includes('_auto')" class="tag-badge tag-blue">🤖 定时自动</span>
-                    <span v-else-if="item.filename.includes('_uploaded')" class="tag-badge tag-purple">📤 外部导入</span>
-                    <span v-else class="tag-badge tag-green">👤 手动即时</span>
+                    <span v-if="item.filename.includes('_auto')" class="tag-badge tag-blue">定时自动</span>
+                    <span v-else-if="item.filename.includes('_uploaded')" class="tag-badge tag-purple">外部导入</span>
+                    <span v-else class="tag-badge tag-green">手动即时</span>
                   </td>
                   <td class="font-mono text-xs">{{ item.size_human }}</td>
                   <td class="font-mono text-xs text-muted">{{ item.created_at }}</td>
-                  <td style="text-align: right; padding-right: 28px;">
+                  <td style="text-align: right; padding-right: 16px;">
                     <div class="backup-btn-group">
-                      <button class="btn-backup-action btn-backup-download" title="下载备份快照到本地" @click="handleDownloadBackup(item.filename)">📥 下载</button>
-                      <button class="btn-backup-action btn-backup-restore" title="一键安全恢复整个数据库" @click="openRestoreModal(item.filename)">🔄 一键恢复</button>
-                      <button class="btn-backup-action btn-backup-delete" title="永久删除此备份快照" @click="handleDeleteBackup(item.filename)">🗑️ 删除</button>
+                      <button class="btn-backup-action btn-backup-download" title="下载备份快照到本地" @click="handleDownloadBackup(item.filename)">下载</button>
+                      <button class="btn-backup-action btn-backup-restore" title="一键安全恢复整个数据库" @click="openRestoreModal(item.filename)">一键恢复</button>
+                      <button class="btn-backup-action btn-backup-delete" title="永久删除此备份快照" @click="handleDeleteBackup(item.filename)">删除</button>
                     </div>
                   </td>
                 </tr>
@@ -216,9 +160,9 @@
           </div>
 
           <div class="backup-tips-box">
-            <strong style="color: #fbbf24; display: block; margin-bottom: 4px;">🛡️ 双引擎数据库安全恢复机制说明：</strong>
+            <strong class="tips-heading-warn">双引擎数据库安全恢复机制说明：</strong>
             <div>• <b>SQLite 模式 (.db)：</b>还原前自动冷备 <code>.pre_restore_safety_bak</code>，自动清理 <code>-wal / -shm</code> 碎片，替换后自动执行 <code>PRAGMA integrity_check</code> 校验。</div>
-            <div>• <b>MySQL / 跨库逻辑快照 (.json)：</b>基于 SQLAlchemy 事务级全表导入，发生任何异常自动回滚，支持 SQLite 与 MySQL 之间迁移。</div>
+            <div>• <b>MySQL / 跨库逻辑快照 (.json)：</b>基于事务级全表导入，发生任何异常自动回滚，支持 SQLite 与 MySQL 之间迁移。</div>
           </div>
         </div>
       </div>
@@ -231,7 +175,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">📢</span>
                 <div>
                   <strong class="panel-title">前台登录页系统运行通告</strong>
                   <div class="panel-sub">登录/注册卡片顶部展示公告（留空则前台自动隐身）</div>
@@ -241,16 +184,16 @@
 
             <!-- 推荐营销快速导入 -->
             <div class="referral-quick-bar">
-              <div style="font-size: 12px; color: #c084fc;">
-                <b>🎁 推荐营销快捷操作：</b> 可一键将新用户推荐送流量政策生成并填入公告。
+              <div style="font-size: 12px; color: var(--badge-purple-fg);">
+                <b>推荐营销快捷操作：</b> 可一键将新用户推荐送流量政策生成并填入公告。
               </div>
-              <button class="btn-xs btn-action" style="background: linear-gradient(135deg, #9333ea 0%, #7e22ce 100%); border-color: #a855f7; white-space: nowrap;" @click="publishReferralNotice">
-                📢 一键同步推荐奖励到公告
+              <button class="btn-sm btn-purple-tint" style="white-space: nowrap;" @click="publishReferralNotice">
+                一键同步推荐奖励到公告
               </button>
             </div>
 
             <div class="form-item">
-              <label>公告正文（支持多行换行）：</label>
+              <label>公告正文（支持多行换行）</label>
               <textarea v-model="settingsForm.system_notice" rows="6" class="cyber-input cyber-textarea" placeholder="例如：欢迎加入！全节点已完成升级，高速晚高峰不卡顿..."></textarea>
               <span class="input-hint">保存后，前台用户打开登录卡片顶部将即时看到此公告。</span>
             </div>
@@ -268,7 +211,7 @@
               </div>
             </div>
 
-            <button class="btn-cyber-primary" style="margin-top: 10px;" @click="saveAllSettings">💾 保存公告与新用户配额</button>
+            <button class="btn-cyber-primary" style="margin-top: 10px;" @click="saveAllSettings">保存公告与新用户配额</button>
           </div>
         </div>
 
@@ -276,7 +219,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">👁️</span>
                 <div>
                   <strong class="panel-title">登录页前台公告实时预览效果</strong>
                   <div class="panel-sub">用户在访问登录认证页时的实际视觉呈现</div>
@@ -291,7 +233,7 @@
               <div class="preview-content font-mono">
                 {{ (loadingSettings && !settingsForm.system_notice) ? '正在加载系统公告...' : (settingsForm.system_notice || '（暂无公告，前台将仅展示登录凭据表单）') }}
               </div>
-              <div style="font-size: 11px; color: #64748b;">⚡ 节点由自动化集群全天候巡检，若遇连接波动请关注此栏。</div>
+              <div style="font-size: 11px; color: var(--text-muted);">节点由自动化集群全天候巡检，若遇连接波动请关注此栏。</div>
             </div>
           </div>
         </div>
@@ -305,22 +247,21 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🎁</span>
                 <div>
                   <strong class="panel-title">双向推荐返利参数配置</strong>
                   <div class="panel-sub">新老用户双向赠送高速流量与延长账号有效期</div>
                 </div>
               </div>
-              <label class="radio-label" style="margin: 0;">
-                <input type="checkbox" v-model="settingsForm.referral_enabled" />
-                <span :style="{ color: settingsForm.referral_enabled ? '#10b981' : '#ef4444' }">
-                  {{ settingsForm.referral_enabled ? '🟢 奖励已启用' : '🔴 奖励已停用' }}
+              <div class="toggle-inline-wrap">
+                <span class="toggle-status-text" :class="settingsForm.referral_enabled ? 'is-on' : 'is-off'">
+                  {{ settingsForm.referral_enabled ? '奖励已启用' : '奖励已停用' }}
                 </span>
-              </label>
+                <ToggleSwitch v-model="settingsForm.referral_enabled" label="切换推荐奖励开关" />
+              </div>
             </div>
 
             <div class="inner-divider">
-              <div class="inner-divider-title">👤 老用户 (邀请人) 获赠奖励</div>
+              <div class="inner-divider-title">老用户 (邀请人) 获赠奖励</div>
               <div class="form-row-2">
                 <div class="form-item">
                   <label>每邀 1 人赠送流量 (GB)</label>
@@ -334,7 +275,7 @@
             </div>
 
             <div class="inner-divider">
-              <div class="inner-divider-title">🎉 新用户 (被邀请人) 获赠奖励</div>
+              <div class="inner-divider-title">新用户 (被邀请人) 获赠奖励</div>
               <div class="form-row-2">
                 <div class="form-item">
                   <label>额外加赠新人礼包流量 (GB)</label>
@@ -348,7 +289,7 @@
             </div>
 
             <div class="inner-divider">
-              <div class="inner-divider-title">🛡️ 防刷风控与上限</div>
+              <div class="inner-divider-title">防刷风控与上限</div>
               <div class="form-item">
                 <label>单用户最大邀请奖励次数上限</label>
                 <input v-model.number="settingsForm.referral_max_per_user" type="number" class="cyber-input" placeholder="50" />
@@ -356,11 +297,9 @@
               </div>
             </div>
 
-            <div style="display: flex; gap: 10px; margin-top: 15px;">
-              <button class="btn-cyber-primary" @click="saveAllSettings">💾 保存推荐奖励参数</button>
-              <button class="btn-cyber-action" style="background: linear-gradient(135deg, #7c3aed 0%, #6d28d9 100%); color: #fff; border-color: #8b5cf6;" @click="publishReferralNotice">
-                📢 一键同步至系统公告
-              </button>
+            <div style="display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap;">
+              <button class="btn-cyber-primary" @click="saveAllSettings">保存推荐奖励参数</button>
+              <button class="btn-cyber-action" @click="publishReferralNotice">一键同步至系统公告</button>
             </div>
           </div>
         </div>
@@ -369,7 +308,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">📢</span>
                 <div>
                   <strong class="panel-title">生成的营销公告效果与前台通知</strong>
                   <div class="panel-sub">根据当前设置格式化并即时发布至登录页及用户端公告</div>
@@ -378,12 +316,12 @@
             </div>
 
             <div class="form-item">
-              <label>公告文案预览 (自动同步当前奖励数值)：</label>
+              <label>公告文案预览 (自动同步当前奖励数值)</label>
               <textarea :value="generatedReferralNotice" rows="8" readonly class="cyber-input cyber-textarea font-mono" style="background: var(--bg-code); color: var(--accent);"></textarea>
             </div>
 
             <button class="btn-cyber-primary" style="width: 100%; padding: 10px 18px; margin-top: 10px;" @click="publishReferralNotice">
-              🚀 确认并立即将上方内容发布到系统公告
+              确认并立即将上方内容发布到系统公告
             </button>
           </div>
         </div>
@@ -398,7 +336,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">📢</span>
                 <div>
                   <strong class="panel-title">用户通知与消息群发中枢</strong>
                   <div class="panel-sub">按用户个人偏好自动路由投递 (邮件 / 微信服务号)</div>
@@ -407,34 +344,34 @@
             </div>
 
             <div class="form-item">
-              <label>推送范围选择：</label>
+              <label>推送范围选择</label>
               <div class="radio-group" style="flex-direction: row; gap: 20px;">
                 <label class="radio-label">
-                  <input type="radio" value="all" v-model="notifyPushForm.target" /> 👥 广播给全站有效用户
+                  <input type="radio" value="all" v-model="notifyPushForm.target" /> 广播给全站有效用户
                 </label>
                 <label class="radio-label">
-                  <input type="radio" value="single" v-model="notifyPushForm.target" /> 👤 定向发送给指定用户
+                  <input type="radio" value="single" v-model="notifyPushForm.target" /> 定向发送给指定用户
                 </label>
               </div>
             </div>
 
             <div class="form-item" v-if="notifyPushForm.target === 'single'">
-              <label>目标接收用户名：</label>
+              <label>目标接收用户名</label>
               <input v-model="notifyPushForm.target_user" type="text" class="cyber-input" placeholder="输入要接收通知的用户名" />
             </div>
 
             <div class="form-item">
-              <label>通知标题 (Title)：</label>
+              <label>通知标题 (Title)</label>
               <input v-model="notifyPushForm.title" type="text" class="cyber-input" placeholder="例如: 节点紧急维护通知 / 优惠活动" />
             </div>
 
             <div class="form-item">
-              <label>通知正文内容 (Content)：</label>
+              <label>通知正文内容 (Content)</label>
               <textarea v-model="notifyPushForm.content" rows="4" class="cyber-input cyber-textarea" placeholder="输入通知详细内容，支持多行换行..."></textarea>
             </div>
 
             <button class="btn-cyber-primary" :disabled="sendingPush" style="width: auto; padding: 9px 24px;" @click="sendUserPushNotification">
-              {{ sendingPush ? '正在派发通知任务...' : '🚀 立即投递通知' }}
+              {{ sendingPush ? '正在派发通知任务...' : '立即投递通知' }}
             </button>
           </div>
 
@@ -442,7 +379,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">👤</span>
                 <div>
                   <strong class="panel-title">管理员自身通知通道、换绑与改密</strong>
                   <div class="panel-sub">管理员接收系统告警通道与安全认证</div>
@@ -453,12 +389,12 @@
             <div class="form-item">
               <label>告警通道选择</label>
               <div class="radio-group">
-                <label class="radio-label"><input type="radio" value="email" v-model="notifyForm.notify_type" /> 📧 电子邮箱接收</label>
-                <label class="radio-label"><input type="radio" value="serverchan" v-model="notifyForm.notify_type" /> 📲 Server酱 (微信推送)</label>
+                <label class="radio-label"><input type="radio" value="email" v-model="notifyForm.notify_type" /> 电子邮箱接收</label>
+                <label class="radio-label"><input type="radio" value="serverchan" v-model="notifyForm.notify_type" /> Server酱 (微信推送)</label>
               </div>
             </div>
             <div class="form-item" v-if="notifyForm.notify_type === 'serverchan'">
-              <label>Server酱 SendKey：</label>
+              <label>Server酱 SendKey</label>
               <input v-model="notifyForm.serverchan_key" type="text" class="cyber-input font-mono" placeholder="SCTxxxxxxxxxx" />
             </div>
             <div class="btn-group" style="margin-top: 14px;">
@@ -473,7 +409,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">📧</span>
                 <div>
                   <strong class="panel-title">SMTP 发信服务器参数配置</strong>
                   <div class="panel-sub">用于发送验证码与到期告警邮件</div>
@@ -481,7 +416,7 @@
               </div>
             </div>
             <div class="smtp-status-box" :class="settingsForm.is_smtp_configured ? 'smtp-ready' : 'smtp-empty'">
-              <span>{{ settingsForm.is_smtp_configured ? '🟢 SMTP 状态：就绪 (发信正常)' : '⚪ SMTP 状态：未完整配置' }}</span>
+              <span>{{ settingsForm.is_smtp_configured ? 'SMTP 状态：就绪 (发信正常)' : 'SMTP 状态：未完整配置' }}</span>
             </div>
             <div class="form-item"><label>SMTP 服务器地址</label><input v-model="settingsForm.smtp_host" type="text" class="cyber-input" placeholder="smtp.qq.com" /></div>
             <div class="form-row-2">
@@ -490,7 +425,12 @@
             </div>
             <div class="form-item"><label>发信邮箱账号</label><input v-model="settingsForm.smtp_user" type="text" class="cyber-input" placeholder="service@example.com" /></div>
             <div class="form-item"><label>邮箱授权码 / 密码</label><input v-model="settingsForm.smtp_pass" type="password" class="cyber-input" :placeholder="settingsForm.has_smtp_pass ? '●●●●●● (留空保持原密码)' : '输入授权码'" /></div>
-            <div class="form-item"><label class="radio-label"><input type="checkbox" v-model="settingsForm.smtp_ssl" /> 启用 SSL 安全加密</label></div>
+            <div class="form-item">
+              <div class="toggle-inline-wrap">
+                <ToggleSwitch v-model="settingsForm.smtp_ssl" label="启用 SSL 安全加密" />
+                <span style="font-size: 13px; color: var(--text-primary);">启用 SSL 安全加密</span>
+              </div>
+            </div>
             <div class="inner-divider">
               <div style="display: flex; gap: 8px;">
                 <input v-model="testEmailTo" type="email" class="cyber-input" placeholder="接收测试邮箱 (test@example.com)" />
@@ -502,16 +442,17 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">⏰</span>
                 <div>
                   <strong class="panel-title">定时巡检、预警与每月流量重置</strong>
                   <div class="panel-sub">后台自动轮询配额并执行每月重置</div>
                 </div>
               </div>
-              <label class="radio-label" style="margin: 0;">
-                <input type="checkbox" v-model="settingsForm.task_notify_enable" />
-                <span :style="{ color: settingsForm.task_notify_enable ? '#10b981' : '#ef4444' }">{{ settingsForm.task_notify_enable ? '🟢 巡检中' : '🔴 暂停' }}</span>
-              </label>
+              <div class="toggle-inline-wrap">
+                <span class="toggle-status-text" :class="settingsForm.task_notify_enable ? 'is-on' : 'is-off'">
+                  {{ settingsForm.task_notify_enable ? '巡检中' : '暂停' }}
+                </span>
+                <ToggleSwitch v-model="settingsForm.task_notify_enable" label="切换定时巡检" />
+              </div>
             </div>
             <div class="form-item">
               <label>轮询检测周期 (小时)</label>
@@ -526,9 +467,9 @@
               <div class="input-with-addon"><input v-model.number="settingsForm.task_expire_days" type="number" class="cyber-input" /><span class="addon-text">天</span></div>
             </div>
             <div class="inner-divider">
-              <div style="font-size: 12px; color: #94a3b8; margin-bottom: 10px;">最近扫描完成时间：<b class="text-cyan">{{ (loadingSettings && !settingsForm.task_last_run) ? '加载中...' : (settingsForm.task_last_run || '尚未执行') }}</b></div>
+              <div style="font-size: 12px; color: var(--text-muted); margin-bottom: 10px;">最近扫描完成时间：<b class="text-cyan">{{ (loadingSettings && !settingsForm.task_last_run) ? '加载中...' : (settingsForm.task_last_run || '尚未执行') }}</b></div>
               <button class="btn-cyber-primary" :disabled="triggeringTask" style="width: auto; padding: 7px 18px; font-size: 12px;" @click="triggerManualTask">
-                {{ triggeringTask ? '扫描中...' : '⚡ 立即执行一次巡检与重置' }}
+                {{ triggeringTask ? '扫描中...' : '立即执行一次巡检与重置' }}
               </button>
             </div>
           </div>
@@ -544,10 +485,9 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">⚡</span>
                 <div>
                   <strong class="panel-title">缓存引擎模式与 Redis 加速配置</strong>
-                  <div class="panel-sub">保存后持久化至 hub_config.json，多 Worker 进程 1~2 秒内自动热生效，无需重启容器</div>
+                  <div class="panel-sub">保存后持久化至 hub_config.json，实时热生效，无需重启容器</div>
                 </div>
               </div>
             </div>
@@ -556,35 +496,38 @@
             <div class="cache-engine-grid">
               <label class="cache-engine-card" :class="{ selected: cacheForm.cache_mode === 'sql_cache' }">
                 <input type="radio" value="sql_cache" v-model="cacheForm.cache_mode" />
-                <div class="cache-engine-title">🗄️ 内置 SQL Cache</div>
+                <div class="cache-engine-title">内置 SQL Cache</div>
                 <div class="cache-engine-desc">零外部依赖，复用主库 <code>kv_cache</code> 表（{{ (cacheState.db_dialect || 'sqlite').toUpperCase() }}），开箱即用。</div>
               </label>
               <label class="cache-engine-card" :class="{ selected: cacheForm.cache_mode === 'redis' }">
                 <input type="radio" value="redis" v-model="cacheForm.cache_mode" />
-                <div class="cache-engine-title">🚀 Redis 高速加速</div>
-                <div class="cache-engine-desc">毫秒级读写、高并发多 Worker 共享，故障自动熔断降级至 SQL Cache。</div>
+                <div class="cache-engine-title">Redis 高速加速</div>
+                <div class="cache-engine-desc">毫秒级读写、高并发多节点共享，故障自动熔断降级至 SQL Cache。</div>
               </label>
             </div>
 
             <!-- Redis 连接参数区 -->
             <div v-if="cacheForm.cache_mode === 'redis'" class="cache-form-section">
-              <div class="inner-divider-title" style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
-                <span>🔌 Redis 连接参数</span>
-                <label class="radio-label" style="margin: 0; font-size: 12px;">
-                  <input type="checkbox" v-model="cacheForm.use_custom_url" />
-                  <span>使用完整 URL（支持 rediss:// TLS / ACL 用户名）</span>
-                </label>
+              <div class="inner-divider-title" style="display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 14px;">
+                <span>Redis 连接参数</span>
+                <div class="toggle-inline-wrap">
+                  <span style="font-size: 12px; color: var(--text-secondary);">使用完整 URL (TLS / ACL)</span>
+                  <ToggleSwitch v-model="cacheForm.use_custom_url" label="切换完整 Redis URL 模式" />
+                </div>
               </div>
 
               <div v-if="cacheForm.use_custom_url" class="form-item">
                 <label>完整 Redis 连接 URL</label>
+                <div v-if="cacheState.config.using_custom_url && cacheState.config.redis_url_masked" class="saved-url-pill font-mono">
+                  已保存地址：{{ cacheState.config.redis_url_masked }}
+                </div>
                 <input
                   v-model="cacheForm.redis_url"
                   type="text"
                   class="cyber-input full-w font-mono"
                   :placeholder="cacheState.config.using_custom_url && cacheState.config.redis_url_masked ? `留空保持当前: ${cacheState.config.redis_url_masked}` : 'redis://:密码@127.0.0.1:6379/0 或 rediss://...'"
                 />
-                <span class="input-hint">如密码含 <code>@</code>、<code>:</code>、<code>#</code> 等特殊字符，建议取消勾选改用下方分项填写（后端自动 URL 转义）。</span>
+                <span class="input-hint">如密码含 <code>@</code>、<code>:</code>、<code>#</code> 等特殊字符，建议关闭完整 URL 开关改用下方分项填写（后端自动 URL 转义）。</span>
               </div>
 
               <div v-else>
@@ -614,16 +557,16 @@
                     <input v-model.number="cacheForm.redis_db" type="number" min="0" max="15" class="cyber-input full-w font-mono" placeholder="0" />
                   </div>
                 </div>
-                <div v-if="cacheState.config.has_redis_password" class="form-item" style="margin-top: -8px;">
-                  <label class="radio-label" style="font-size: 12px;">
-                    <input type="checkbox" v-model="cacheForm.clear_redis_password" />
-                    <span>清除已保存的 Redis 密码（切换为无密码 Redis）</span>
-                  </label>
+                <div v-if="cacheState.config.has_redis_password" class="form-item" style="margin-top: -4px;">
+                  <div class="toggle-inline-wrap">
+                    <ToggleSwitch v-model="cacheForm.clear_redis_password" label="清除已保存的 Redis 密码" />
+                    <span style="font-size: 12px; color: var(--text-secondary);">清除已保存的 Redis 密码（切换为无密码 Redis）</span>
+                  </div>
                 </div>
               </div>
 
               <div class="inner-divider">
-                <div class="inner-divider-title">⚙️ 前缀与容错熔断调优</div>
+                <div class="inner-divider-title">前缀与容错熔断调优</div>
                 <div class="form-row-3">
                   <div class="form-item">
                     <label>Key 前缀</label>
@@ -650,7 +593,7 @@
                 :disabled="testingCache"
                 @click="handleTestRedis"
               >
-                {{ testingCache ? '⏳ 正在 PING...' : '🔌 测试 Redis 连通性' }}
+                {{ testingCache ? '正在 PING...' : '测试 Redis 连通性' }}
               </button>
               <button
                 type="button"
@@ -658,12 +601,12 @@
                 :disabled="savingCache"
                 @click="handleSaveCacheConfig"
               >
-                {{ savingCache ? '⏳ 正在校验并热切换...' : '💾 保存并立即热生效' }}
+                {{ savingCache ? '正在校验并热切换...' : '保存并立即热生效' }}
               </button>
             </div>
 
             <div v-if="cacheTestResult.text" class="cache-test-feedback" :class="cacheTestResult.ok ? 'ok' : 'err'">
-              {{ cacheTestResult.ok ? '🟢' : '🔴' }} {{ cacheTestResult.text }}
+              {{ cacheTestResult.text }}
             </div>
           </div>
         </div>
@@ -673,18 +616,17 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">📡</span>
                 <div>
                   <strong class="panel-title">当前缓存引擎实时运行状态</strong>
-                  <div class="panel-sub">实时读取后端 CacheManager 实际工作模式与健康探针</div>
+                  <div class="panel-sub">实时读取后端缓存管理器工作模式与健康探针</div>
                 </div>
               </div>
               <div style="display: flex; gap: 8px;">
                 <button class="btn-sm btn-action" :disabled="loadingCache" @click="loadCacheStatus(true)">
-                  {{ loadingCache ? '刷新中...' : '🔄 刷新状态' }}
+                  {{ loadingCache ? '探测中...' : '刷新探针' }}
                 </button>
                 <button class="btn-sm btn-reset" :disabled="flushingCache" @click="handleFlushCache">
-                  {{ flushingCache ? '清理中...' : '🧹 清理业务缓存' }}
+                  {{ flushingCache ? '清理中...' : '清理业务缓存' }}
                 </button>
               </div>
             </div>
@@ -696,19 +638,19 @@
               style="margin-bottom: 14px;"
             >
               <div v-if="cacheState.status.backend === 'redis'">
-                🟢 <b>当前运行引擎：Redis 高速缓存（健康运行中）</b>
+                <b>当前运行引擎：Redis 高速缓存（健康运行中）</b>
                 <div style="font-size: 11px; margin-top: 3px;">
                   目标地址: <code>{{ cacheState.config.redis_url_masked || `${cacheState.config.redis_host}:${cacheState.config.redis_port}/${cacheState.config.redis_db}` }}</code>
                 </div>
               </div>
               <div v-else-if="cacheState.status.configured && !cacheState.status.redis_healthy">
-                🟠 <b>当前运行引擎：SQL Cache（Redis 异常，已自动熔断降级）</b>
+                <b>当前运行引擎：SQL Cache（Redis 异常，已自动熔断降级）</b>
                 <div style="font-size: 11px; margin-top: 3px;">
                   冷却倒计时: <b>{{ cacheState.status.cooldown_remaining }}s</b> · 错误: {{ cacheState.status.last_error || '连接超时或认证失败' }}
                 </div>
               </div>
               <div v-else>
-                🔵 <b>当前运行引擎：内置 SQL Cache（kv_cache 表）</b>
+                <b>当前运行引擎：内置 SQL Cache（kv_cache 表）</b>
                 <div style="font-size: 11px; margin-top: 3px;">
                   复用当前 {{ (cacheState.db_dialect || 'sqlite').toUpperCase() }} 主库共享缓存表，单机零外部依赖。
                 </div>
@@ -735,8 +677,8 @@
               </div>
               <div class="cache-metric-item" v-if="cacheState.status.backend === 'redis'">
                 <div class="cache-metric-label">Redis PING 延迟</div>
-                <div class="cache-metric-val text-emerald font-mono">
-                  {{ cacheState.status.ping_ms !== null && cacheState.status.ping_ms !== undefined ? `${cacheState.status.ping_ms} ms` : '-' }}
+                <div class="cache-metric-val metric-ok font-mono">
+                  {{ formattedPingMs }}
                 </div>
               </div>
               <div class="cache-metric-item" v-if="cacheState.status.backend === 'redis'">
@@ -759,9 +701,9 @@
 
             <!-- 生效机制与网络说明 -->
             <div class="backup-tips-box" style="margin-top: 14px;">
-              <strong style="color: #38bdf8; display: block; margin-bottom: 6px;">💡 热切换生效机制与 Docker 网络提示：</strong>
-              <div>• <b>即时热生效（无需重启容器）：</b>点击「保存并立即热生效」后，后端原子写入 <code>{{ cacheState.config.hub_config_path || '/data/hub_config.json' }}</code>，所有 Granian Worker 进程会在 <b>1~2 秒内</b>自动检测文件变化并无缝切换客户端连接。</div>
-              <div>• <b>无需迁移缓存数据：</b>缓存仅存放短期热点（验证码、限流窗口、配置/节点/用户 30 秒快照），切换后自动回源主库重建。</div>
+              <strong class="tips-heading-accent">热切换生效机制与 Docker 网络提示：</strong>
+              <div>• <b>即时热生效（无需重启容器）：</b>点击「保存并立即热生效」后，后端原子写入 <code>{{ cacheState.config.hub_config_path || '/data/hub_config.json' }}</code>，立即切换客户端连接并在刷新页面后保留全部参数。</div>
+              <div>• <b>无需迁移缓存数据：</b>缓存仅存放短期热点（验证码、限流窗口、配置/节点/用户快照），切换后自动回源主库重建。</div>
               <div>• <b>Docker 网络地址：</b><code>network_mode: host</code> 填宿主机 <code>127.0.0.1</code>；若使用 <code>ports</code> 桥接映射，请填写同一 Docker 网络内的 Redis 容器服务名（如 <code>redis</code>）或宿主机内网 IP。</div>
             </div>
           </div>
@@ -776,38 +718,37 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🔐</span>
                 <div>
                   <strong class="panel-title">当前 TLS/HTTPS 证书凭据状态</strong>
-                  <div class="panel-sub">运行期证书统一维护于 /app/certs，支持 Granian SIGHUP 平滑加载</div>
+                  <div class="panel-sub">运行期证书统一维护于 /app/certs，支持平滑加载</div>
                 </div>
               </div>
-              <button class="btn-sm btn-action" @click="loadCertInfo">🔄 检查状态</button>
+              <button class="btn-sm btn-action" @click="loadCertInfo">检查状态</button>
             </div>
 
             <!-- 证书状态横幅 -->
             <div class="smtp-status-box" :class="(certInfo.status === 'valid' || certInfo.status === 'nginx_managed') ? 'smtp-ready' : 'smtp-empty'" style="margin-bottom: 14px;">
               <div v-if="certInfo.status === 'nginx_managed'">
-                🌐 <b>前后端分离模式已开启（SEPARATE_FRONTEND=true）</b>
+                <b>前后端分离模式已开启（SEPARATE_FRONTEND=true）</b>
                 <div style="font-size: 11px; margin-top: 2px;">后端以纯 HTTP 运行，静态资源与 HTTPS/TLS 证书已完全交由前置 Nginx 托管。</div>
               </div>
               <div v-else-if="certInfo.is_self_signed">
-                🟢 <b>当前正在使用标准现代自签名证书 (10年期)</b>
+                <b>当前正在使用标准现代自签名证书 (10年期)</b>
                 <div style="font-size: 11px; margin-top: 2px;">已预置 digitalSignature 密钥用途与通配符 SAN，开机即用，零配置免维护。</div>
               </div>
               <div v-else-if="certInfo.status === 'valid'">
-                🟢 <b>当前证书工作正常 (受信任商业证书)</b>
+                <b>当前证书工作正常 (受信任商业证书)</b>
                 <div style="font-size: 11px; margin-top: 2px;">签发机构: {{ certInfo.issuer }} | 剩余天数: {{ certInfo.days_left }} 天</div>
               </div>
               <div v-else>
-                ⚪ 证书就绪，开机自动生成自签名证书兜底。
+                证书就绪，开机自动生成自签名证书兜底。
               </div>
             </div>
 
             <div style="display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--text-secondary); margin-bottom: 16px;">
               <div>• <b>公钥证书路径：</b><code>{{ certInfo.cert_path || '/app/certs/fullchain.pem' }}</code><span v-if="certInfo.status !== 'nginx_managed'"> (权限 0644)</span></div>
               <div>• <b>私钥文件路径：</b><code>{{ certInfo.key_path || '/app/certs/privkey.pem' }}</code><span v-if="certInfo.status !== 'nginx_managed'"> (权限 0600)</span></div>
-              <div v-if="certInfo.status !== 'nginx_managed'">• <b>剩余有效时长：</b><span class="text-emerald" style="font-weight: bold;">{{ certInfo.days_left }} 天</span></div>
+              <div v-if="certInfo.status !== 'nginx_managed'">• <b>剩余有效时长：</b><span class="metric-ok" style="font-weight: 700;">{{ certInfo.days_left }} 天</span></div>
             </div>
 
             <button
@@ -816,7 +757,7 @@
               :disabled="regeneratingCert"
               @click="handleRegenerateSelfSigned"
             >
-              {{ regeneratingCert ? '正在生成中...' : '🔄 重新生成 10 年期自签名证书' }}
+              {{ regeneratingCert ? '正在生成中...' : '重新生成 10 年期自签名证书' }}
             </button>
           </div>
         </div>
@@ -825,7 +766,6 @@
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🛡️</span>
                 <div>
                   <strong class="panel-title">证书极简运行架构说明</strong>
                   <div class="panel-sub">无感自动加载与外部权威证书标准挂载</div>
@@ -842,7 +782,7 @@
               </div>
 
               <div>
-                <b class="text-emerald">2. 自定义权威商业证书挂载（推荐）：</b>
+                <b class="metric-ok">2. 自定义权威商业证书挂载（推荐）：</b>
                 <p style="margin: 4px 0 10px 0; color: var(--text-muted);">
                   如需使用已有域名证书（如腾讯云/阿里云/Cloudflare/宝塔证书），仅需在启动 Docker 容器时挂载只读目录：
                 </p>
@@ -852,13 +792,13 @@ docker run -d -p 3000:8443 \
   -v /www/server/panel/vhost/cert/example.com:/certs:ro \
   wimotek/xray-web
                 </pre>
-                <p style="color: #94a3b8; margin: 0;">
+                <p style="color: var(--text-muted); margin: 0;">
                   采用 <code>dumb-init + gosu</code> Root-Init-Drop 架构：启动初瞬以 root 读取宝塔等 <code>0600</code> 只读证书至容器内部隔离区并设 <code>appuser</code> 权属后立即降权运行，不修改宿主机原文件；同时自动识别 <code>-p 3000:8443</code> 等对外映射端口。
                 </p>
               </div>
 
-              <div style="font-size: 11px; color: #64748b; margin-top: 12px; border-top: 1px solid rgba(255,255,255,0.08); padding-top: 8px;">
-                ✨ 彻底移除不稳定且繁琐的在线 ACME 续订工具，系统体积减少 30MB+，运行环境更加纯粹健壮。
+              <div style="font-size: 11px; color: var(--text-muted); margin-top: 12px; border-top: 1px solid var(--border-subtle); padding-top: 8px;">
+                彻底移除不稳定且繁琐的在线 ACME 续订工具，系统体积更精简，运行环境更加纯粹健壮。
               </div>
             </div>
           </div>
@@ -874,18 +814,17 @@ docker run -d -p 3000:8443 \
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🤖</span>
                 <div>
                   <strong class="panel-title">Model Context Protocol (MCP) 接入控制</strong>
                   <div class="panel-sub">标准 Streamable HTTP 协议，支持 Cursor / Claude / Dify / OpenClaw / n8n 直接纳管集群</div>
                 </div>
               </div>
-              <label class="radio-label" style="margin: 0;">
-                <input type="checkbox" v-model="mcpForm.mcp_enabled" />
-                <span :style="{ color: mcpForm.mcp_enabled ? '#10b981' : '#94a3b8' }">
-                  {{ mcpForm.mcp_enabled ? '🟢 服务已开启' : '⚪ 服务未开启' }}
+              <div class="toggle-inline-wrap">
+                <span class="toggle-status-text" :class="mcpForm.mcp_enabled ? 'is-on' : 'is-off'">
+                  {{ mcpForm.mcp_enabled ? '服务已开启' : '服务未开启' }}
                 </span>
-              </label>
+                <ToggleSwitch v-model="mcpForm.mcp_enabled" label="切换 MCP 接入开关" />
+              </div>
             </div>
 
             <!-- 实时运行状态横幅 -->
@@ -895,50 +834,50 @@ docker run -d -p 3000:8443 \
               style="margin-bottom: 14px;"
             >
               <div v-if="mcpState.mcp_enabled">
-                🟢 <b>MCP 端点运行中（{{ mcpState.mcp_mode === 'readwrite' ? (mcpState.mcp_allow_destructive ? '读写 + 高危删除' : '读写运维') : '只读巡检' }}）</b>
+                <b>MCP 端点运行中（{{ mcpState.mcp_mode === 'readwrite' ? (mcpState.mcp_allow_destructive ? '读写 + 高危删除' : '读写运维') : '只读巡检' }}）</b>
                 <div style="font-size: 11px; margin-top: 3px;">
                   已开放 <b>{{ mcpActiveToolCount }}</b> / {{ mcpState.tool_catalog.length }} 个运维工具 · 最近调用: <code>{{ mcpState.mcp_last_used_at || '尚未调用' }}</code>
                 </div>
               </div>
               <div v-else>
-                ⚪ <b>MCP 端点当前处于关闭状态</b>
+                <b>MCP 端点当前处于关闭状态</b>
                 <div style="font-size: 11px; margin-top: 3px;">
-                  勾选右上角开关并保存后，将自动生成独立高熵 Bearer Token 并开放 <code>/api/mcp</code> 接入。
+                  开启右上角开关并保存后，将自动生成独立高熵 Bearer Token 并开放 <code>/api/mcp</code> 接入。
                 </div>
               </div>
             </div>
 
             <!-- 权限模式选择 -->
-            <div class="inner-divider-title" style="margin-bottom: 8px;">🛡️ Agent 权限边界（服务端强校验）</div>
+            <div class="inner-divider-title" style="margin-bottom: 8px;">Agent 权限边界（服务端强校验）</div>
             <div class="cache-engine-grid">
               <label class="cache-engine-card" :class="{ selected: mcpForm.mcp_mode === 'readonly' }">
                 <input type="radio" value="readonly" v-model="mcpForm.mcp_mode" />
-                <div class="cache-engine-title">🔍 只读巡检（默认推荐）</div>
+                <div class="cache-engine-title">只读巡检（默认推荐）</div>
                 <div class="cache-engine-desc">仅允许查看集群概览、节点/用户状态、审计日志、SNI 探测与实时测活，禁止任何修改操作。</div>
               </label>
               <label class="cache-engine-card" :class="{ selected: mcpForm.mcp_mode === 'readwrite' }">
                 <input type="radio" value="readwrite" v-model="mcpForm.mcp_mode" />
-                <div class="cache-engine-title">🛠️ 读写运维</div>
+                <div class="cache-engine-title">读写运维</div>
                 <div class="cache-engine-desc">额外开放节点审批/启停、多 SNI 与 Hy2 修改、建号/续期、批量制卡与热备份快照。</div>
               </label>
             </div>
 
             <!-- 高危删除额外开关 -->
             <div v-if="mcpForm.mcp_mode === 'readwrite'" class="mcp-danger-box">
-              <label class="radio-label" style="margin: 0; align-items: flex-start;">
-                <input type="checkbox" v-model="mcpForm.mcp_allow_destructive" style="margin-top: 3px;" />
-                <span>
-                  <b style="color: #fca5a5;">允许高危永久删除工具（delete_node / delete_user）</b>
+              <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;">
+                <div>
+                  <b style="color: var(--badge-used-fg); font-size: 12px;">允许高危永久删除工具（delete_node / delete_user）</b>
                   <span class="input-hint" style="display: block; margin-top: 2px;">
                     默认关闭；即使开启也必须显式传入 <code>confirm=true</code>，且始终禁止删除管理员账号。
                   </span>
-                </span>
-              </label>
+                </div>
+                <ToggleSwitch v-model="mcpForm.mcp_allow_destructive" label="允许高危永久删除工具" />
+              </div>
             </div>
 
             <!-- 独立 Bearer 令牌管理 -->
             <div class="inner-divider">
-              <div class="inner-divider-title">🔑 独立访问令牌（Authorization: Bearer）</div>
+              <div class="inner-divider-title">独立访问令牌（Authorization: Bearer）</div>
               <div class="mcp-token-box">
                 <div class="mcp-token-value font-mono">
                   <template v-if="mcpFreshToken">{{ mcpFreshToken }}</template>
@@ -952,7 +891,7 @@ docker run -d -p 3000:8443 \
                     class="btn-sm btn-action"
                     @click="copyMcpText(mcpFreshToken, 'MCP 访问令牌')"
                   >
-                    📋 复制明文
+                    复制明文
                   </button>
                   <button
                     type="button"
@@ -960,12 +899,12 @@ docker run -d -p 3000:8443 \
                     :disabled="rotatingMcpToken"
                     @click="handleRotateMcpToken"
                   >
-                    {{ rotatingMcpToken ? '生成中...' : (mcpState.has_token ? '🔄 轮换令牌' : '✨ 生成令牌') }}
+                    {{ rotatingMcpToken ? '生成中...' : (mcpState.has_token ? '轮换令牌' : '生成令牌') }}
                   </button>
                 </div>
               </div>
               <div v-if="mcpFreshToken" class="mcp-fresh-tip">
-                ⚠️ 新令牌仅在本次页面停留期间明文展示，请立即复制保存到您的 Agent 客户端；刷新页面后将自动脱敏隐藏。
+                新令牌仅在本次页面停留期间明文展示，请立即复制保存到您的 Agent 客户端；刷新页面后将自动脱敏隐藏。
               </div>
               <span v-else class="input-hint">与管理员登录密码完全隔离，支持随时一键轮换吊销旧令牌；每次工具调用均写入安全审计日志并受限流保护。</span>
             </div>
@@ -977,7 +916,7 @@ docker run -d -p 3000:8443 \
                 :disabled="savingMcp"
                 @click="handleSaveMcpConfig"
               >
-                {{ savingMcp ? '⏳ 正在保存...' : '💾 保存 MCP 配置' }}
+                {{ savingMcp ? '正在保存...' : '保存 MCP 配置' }}
               </button>
               <button
                 type="button"
@@ -985,7 +924,7 @@ docker run -d -p 3000:8443 \
                 :disabled="loadingMcp"
                 @click="loadMcpConfig(true)"
               >
-                {{ loadingMcp ? '刷新中...' : '🔄 刷新状态' }}
+                {{ loadingMcp ? '刷新中...' : '刷新状态' }}
               </button>
             </div>
           </div>
@@ -994,7 +933,6 @@ docker run -d -p 3000:8443 \
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🧰</span>
                 <div>
                   <strong class="panel-title">内置 MCP 工具清单（{{ mcpActiveToolCount }}/{{ mcpState.tool_catalog.length }} 已开放）</strong>
                   <div class="panel-sub">服务端会在 tools/list 与 tools/call 双重按当前权限模式严格过滤</div>
@@ -1018,7 +956,7 @@ docker run -d -p 3000:8443 \
                     >
                       {{ tool.scope === 'read' ? '只读' : (tool.scope === 'write' ? '写入' : '高危') }}
                     </span>
-                    <span class="mcp-tool-state">{{ tool.enabled ? '✅ 可用' : '🔒 未授权' }}</span>
+                    <span class="mcp-tool-state">{{ tool.enabled ? '可用' : '未授权' }}</span>
                   </div>
                 </div>
                 <div class="mcp-tool-desc">{{ tool.summary }}</div>
@@ -1032,7 +970,6 @@ docker run -d -p 3000:8443 \
           <div class="panel-card">
             <div class="panel-card-header">
               <div class="panel-title-wrap">
-                <span class="panel-icon">🔌</span>
                 <div>
                   <strong class="panel-title">AI Agent 客户端接入配置</strong>
                   <div class="panel-sub">兼容所有支持 Streamable HTTP 的 MCP 客户端（Cursor / Claude / Dify / n8n / OpenClaw）</div>
@@ -1043,14 +980,14 @@ docker run -d -p 3000:8443 \
                 class="btn-sm btn-action"
                 @click="copyMcpText(mcpClientConfigJson, 'MCP 客户端配置 JSON')"
               >
-                📋 复制 JSON
+                复制 JSON
               </button>
             </div>
 
             <div class="cache-metrics-grid" style="margin-bottom: 14px;">
               <div class="cache-metric-item">
                 <div class="cache-metric-label">MCP 接入地址 (Streamable HTTP)</div>
-                <div class="cache-metric-val font-mono" style="font-size: 12px; color: #38bdf8;">
+                <div class="cache-metric-val font-mono" style="font-size: 12px; color: var(--accent);">
                   {{ mcpEffectiveEndpoint }}
                 </div>
               </div>
@@ -1066,7 +1003,7 @@ docker run -d -p 3000:8443 \
               <span style="font-size: 12px; font-weight: 600; color: var(--text-secondary);">标准 MCP 配置片段（Cursor / Claude / 通用 Agent）：</span>
               <button
                 type="button"
-                class="btn-xs btn-action"
+                class="btn-sm btn-action"
                 @click="copyMcpText(mcpEffectiveEndpoint, 'MCP 端点地址')"
               >
                 复制 URL
@@ -1075,7 +1012,7 @@ docker run -d -p 3000:8443 \
             <pre class="mcp-code-pre font-mono">{{ mcpClientConfigJson }}</pre>
 
             <div class="backup-tips-box" style="margin-top: 14px;">
-              <strong style="color: #38bdf8; display: block; margin-bottom: 6px;">💡 安全接入建议：</strong>
+              <strong class="tips-heading-accent">安全接入建议：</strong>
               <div>• <b>生产环境默认使用「只读巡检」：</b>让 Agent 自动巡检离线节点、检测多 SNI 证书有效性与汇总审计日志，确认无误后再按需开启「读写运维」。</div>
               <div>• <b>敏感数据自动隔离：</b>所有工具输出均自动剔除节点私钥、管理员密码哈希与 SMTP 密钥，不通过 URL 参数传递令牌。</div>
               <div>• <b>Nginx / Cloudflare 代理注意：</b>请确保 <code>/api/mcp</code> 路径放行 <code>POST</code> 请求并保留 <code>Authorization</code> 请求头。</div>
@@ -1089,8 +1026,8 @@ docker run -d -p 3000:8443 \
     <div v-if="showRestoreModal" class="modal-backdrop" @click="showRestoreModal = false">
       <div class="cyber-modal" style="max-width: 520px; text-align: left;" @click.stop>
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px;">
-          <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary); display: flex; align-items: center; gap: 8px;">
-            <span style="color: #fbbf24;">⚠️</span> 数据库灾难恢复确认
+          <h3 style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-primary);">
+            数据库灾难恢复确认
           </h3>
           <button class="modal-close-btn" @click="showRestoreModal = false" title="关闭">✕</button>
         </div>
@@ -1110,8 +1047,8 @@ docker run -d -p 3000:8443 \
 
         <div class="btn-group" style="justify-content: flex-end; gap: 10px;">
           <button class="btn-cyber-action" :disabled="restoring" @click="showRestoreModal = false">取消</button>
-          <button class="btn-cyber-primary" style="background: linear-gradient(135deg, #dc2626 0%, #b91c1c 100%); border-color: #ef4444;" :disabled="restoring" @click="executeRestore">
-            {{ restoring ? '🔄 正在恢复数据库并校验完整性...' : '⚠️ 确认立即恢复数据库' }}
+          <button class="btn-cyber-danger" :disabled="restoring" @click="executeRestore">
+            {{ restoring ? '正在恢复数据库并校验完整性...' : '确认立即恢复数据库' }}
           </button>
         </div>
       </div>
@@ -1120,18 +1057,20 @@ docker run -d -p 3000:8443 \
 </template>
 
 <script setup>
-import { ref, reactive, computed, onMounted, onActivated } from 'vue'
+import { ref, reactive, computed, watch, onMounted, onActivated } from 'vue'
 import axios from 'axios'
 import { ElMessage, ElMessageBox } from 'element-plus'
+import ToggleSwitch from '../common/ToggleSwitch.vue'
 
 const props = defineProps({
   currentUser: { type: Object, required: true },
-  adminPassword: { type: String, required: true }
+  adminPassword: { type: String, required: true },
+  activeSubTab: { type: String, default: 'backup' }
 })
 
 const emit = defineEmits(['copy', 'reload-all'])
 
-const settingsSubTab = ref('backup')
+const settingsSubTab = ref(props.activeSubTab || 'backup')
 
 const settingsForm = reactive({
   smtp_host: '',
@@ -1530,25 +1469,53 @@ const loadCertInfo = async () => {
   } catch (_) {}
 }
 
-// 缓存引擎状态与配置同步
+// 缓存引擎状态与配置同步（兼容新旧字段名，确保刷新页面后参数与延迟指标完整展示）
+const formattedPingMs = computed(() => {
+  const v = cacheState.status.ping_ms
+  if (typeof v === 'number' && Number.isFinite(v)) {
+    return `${v < 0.1 ? '< 0.1' : v} ms`
+  }
+  return '-'
+})
+
 const applyCachePayload = (payload, syncForm = true) => {
   if (!payload) return
   if (payload.db_dialect) cacheState.db_dialect = payload.db_dialect
-  if (payload.status) Object.assign(cacheState.status, payload.status)
+  if (payload.status) {
+    const st = payload.status
+    const pingVal = st.ping_ms !== undefined && st.ping_ms !== null
+      ? st.ping_ms
+      : (st.redis_latency_ms !== undefined && st.redis_latency_ms !== null ? st.redis_latency_ms : null)
+    Object.assign(cacheState.status, {
+      ...st,
+      configured: Boolean(st.configured ?? st.redis_configured),
+      redis_healthy: Boolean(st.redis_healthy ?? st.redis_connected),
+      ping_ms: typeof pingVal === 'number' ? pingVal : (pingVal !== null && pingVal !== '' && !Number.isNaN(Number(pingVal)) ? Number(pingVal) : null),
+      sql_cache_entries: Number(st.sql_cache_entries ?? 0)
+    })
+  }
   if (payload.config) {
-    Object.assign(cacheState.config, payload.config)
+    const cfg = payload.config
+    const normalizedSource = cfg.config_source || cfg.source || 'default'
+    const normalizedUsingCustomUrl = Boolean(cfg.using_custom_url ?? cfg.has_redis_url)
+    Object.assign(cacheState.config, {
+      ...cfg,
+      config_source: normalizedSource,
+      using_custom_url: normalizedUsingCustomUrl,
+      hub_config_path: cfg.hub_config_path || cacheState.config.hub_config_path || '/data/hub_config.json'
+    })
     if (syncForm) {
-      cacheForm.cache_mode = payload.config.cache_mode || 'sql_cache'
-      cacheForm.use_custom_url = Boolean(payload.config.using_custom_url)
+      cacheForm.cache_mode = cfg.cache_mode || 'sql_cache'
+      cacheForm.use_custom_url = normalizedUsingCustomUrl
       cacheForm.redis_url = ''
-      cacheForm.redis_host = payload.config.redis_host || '127.0.0.1'
-      cacheForm.redis_port = Number(payload.config.redis_port) || 6379
+      cacheForm.redis_host = cfg.redis_host || '127.0.0.1'
+      cacheForm.redis_port = Number(cfg.redis_port) || 6379
       cacheForm.redis_password = ''
       cacheForm.clear_redis_password = false
-      cacheForm.redis_db = Number(payload.config.redis_db) || 0
-      cacheForm.redis_key_prefix = payload.config.redis_key_prefix || 'xray_hub:'
-      cacheForm.redis_timeout = Number(payload.config.redis_timeout) || 1.5
-      cacheForm.redis_cooldown_seconds = Number(payload.config.redis_cooldown_seconds) || 30
+      cacheForm.redis_db = Number(cfg.redis_db) || 0
+      cacheForm.redis_key_prefix = cfg.redis_key_prefix || 'xray_hub:'
+      cacheForm.redis_timeout = Number(cfg.redis_timeout) || 1.5
+      cacheForm.redis_cooldown_seconds = Number(cfg.redis_cooldown_seconds) || 30
     }
   }
 }
@@ -1569,11 +1536,22 @@ const loadCacheStatus = async (syncForm = false) => {
   }
 }
 
-const openCacheSubTab = () => {
-  settingsSubTab.value = 'cache'
-  cacheTestResult.text = ''
-  loadCacheStatus(true)
-}
+watch(
+  () => props.activeSubTab,
+  (nextTab) => {
+    const normalized = nextTab || 'backup'
+    settingsSubTab.value = normalized
+    if (normalized === 'cache') {
+      cacheTestResult.text = ''
+      loadCacheStatus(true)
+    } else if (normalized === 'mcp') {
+      loadMcpConfig(true)
+    } else if (normalized === 'cert') {
+      loadCertInfo()
+    }
+  },
+  { immediate: true }
+)
 
 const buildCacheRequestPayload = () => ({
   admin_user: props.currentUser.username,
@@ -1891,15 +1869,84 @@ const triggerManualTask = async () => {
 </script>
 
 <style scoped>
-.badge-count {
-  margin-left: 6px;
-  padding: 2px 8px;
-  border-radius: 9999px;
-  font-size: 10px;
-  background: rgba(16, 185, 129, 0.2);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
-  font-weight: 700;
+.settings-action-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.settings-status-pills {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toggle-status-text {
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.toggle-status-text.is-on {
+  color: var(--badge-ready-fg);
+}
+
+.toggle-status-text.is-off {
+  color: var(--text-muted);
+}
+
+.table-state-cell {
+  text-align: center;
+  padding: 28px 16px;
+  color: var(--text-muted);
+}
+.table-state-cell.is-accent {
+  color: var(--accent);
+}
+.table-state-cell.is-warn {
+  color: var(--badge-warn-fg);
+}
+
+.tips-heading-warn {
+  color: var(--badge-warn-fg);
+  display: block;
+  margin-bottom: 4px;
+}
+
+.tips-heading-accent {
+  color: var(--accent);
+  display: block;
+  margin-bottom: 6px;
+}
+
+.metric-ok {
+  color: var(--badge-ready-fg);
+}
+
+.saved-url-pill {
+  margin-bottom: 6px;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: var(--bg-code);
+  border: 1px solid var(--border-subtle);
+  color: var(--accent);
+  word-break: break-all;
+}
+
+.btn-purple-tint {
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
+}
+
+.btn-purple-tint:hover {
+  filter: brightness(1.06);
 }
 
 .strategy-grid {
@@ -1948,29 +1995,42 @@ const triggerManualTask = async () => {
 }
 
 .tag-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   padding: 2px 8px;
-  border-radius: 4px;
+  border-radius: 6px;
   font-size: 11px;
   font-weight: 600;
 }
 
 .tag-blue {
-  background: rgba(56, 189, 248, 0.15);
-  color: #38bdf8;
-  border: 1px solid rgba(56, 189, 248, 0.3);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .tag-purple {
-  background: rgba(168, 85, 247, 0.15);
-  color: #c084fc;
-  border: 1px solid rgba(168, 85, 247, 0.3);
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 .tag-green {
-  background: rgba(16, 185, 129, 0.15);
-  color: #34d399;
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--badge-ready-bg);
+  color: var(--badge-ready-fg);
+  border: 1px solid var(--badge-ready-border);
+}
+
+.tag-warn {
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border: 1px solid var(--badge-warn-border);
+}
+
+.tag-muted {
+  background: var(--bg-subtle);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
 }
 
 .backup-tips-box {
@@ -2028,97 +2088,15 @@ const triggerManualTask = async () => {
 
 .addon-text {
   font-size: 12px;
-  color: #94a3b8;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 
-/* 历史备份表格操作按钮组 (彻底消除默认 3D 边框，统一直角圆角与质感) */
 .backup-btn-group {
   display: inline-flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-}
-
-.btn-backup-action {
-  appearance: none !important;
-  -webkit-appearance: none !important;
-  -moz-appearance: none !important;
-  box-sizing: border-box !important;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 5px;
-  padding: 6px 13px;
-  font-size: 12px;
-  font-weight: 600;
-  border-radius: 6px;
-  cursor: pointer;
-  white-space: nowrap;
-  line-height: 1.2;
-  transition: all 0.2s ease;
-  outline: none;
-  border-style: solid !important;
-  border-width: 1px !important;
-}
-
-/* 1. 下载按钮：科技青蓝风格 */
-.btn-backup-download {
-  background: rgba(14, 165, 233, 0.15) !important;
-  border-color: rgba(56, 189, 248, 0.45) !important;
-  color: #38bdf8 !important;
-}
-.btn-backup-download:hover {
-  background: rgba(14, 165, 233, 0.32) !important;
-  border-color: #38bdf8 !important;
-  color: #ffffff !important;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.3);
-  transform: translateY(-1px);
-}
-
-/* 2. 一键恢复按钮：高亮极客蓝渐变风格 */
-.btn-backup-restore {
-  background: linear-gradient(135deg, #0284c7 0%, #2563eb 100%) !important;
-  border-color: #38bdf8 !important;
-  color: #ffffff !important;
-  box-shadow: 0 0 8px rgba(56, 189, 248, 0.25);
-}
-.btn-backup-restore:hover {
-  background: linear-gradient(135deg, #0369a1 0%, #1d4ed8 100%) !important;
-  border-color: #7dd3fc !important;
-  box-shadow: 0 0 12px rgba(56, 189, 248, 0.4);
-  transform: translateY(-1px);
-}
-
-/* 3. 删除按钮：警示暗红质感风格 (告别土黄与 3D 凸起) */
-.btn-backup-delete {
-  background: rgba(239, 68, 68, 0.15) !important;
-  border-color: rgba(239, 68, 68, 0.4) !important;
-  color: #f87171 !important;
-}
-.btn-backup-delete:hover {
-  background: rgba(239, 68, 68, 0.32) !important;
-  border-color: #ef4444 !important;
-  color: #ffffff !important;
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.3);
-  transform: translateY(-1px);
-}
-
-/* 缓存引擎（Redis / SQL Cache）面板样式 */
-.badge-cache-redis {
-  background: rgba(16, 185, 129, 0.22);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.4);
-}
-.badge-cache-sql {
-  background: rgba(56, 189, 248, 0.18);
-  color: #38bdf8;
-  border-color: rgba(56, 189, 248, 0.35);
-}
-.badge-cache-warn {
-  background: rgba(245, 158, 11, 0.22);
-  color: #fbbf24;
-  border-color: rgba(245, 158, 11, 0.45);
+  gap: 6px;
 }
 
 .cache-engine-grid {
@@ -2130,11 +2108,11 @@ const triggerManualTask = async () => {
 .cache-engine-card {
   display: block;
   padding: 14px;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 1px solid var(--border-subtle);
   background: var(--bg-surface);
   cursor: pointer;
-  transition: all 0.2s;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 .cache-engine-card input[type='radio'] {
   display: none;
@@ -2156,9 +2134,9 @@ const triggerManualTask = async () => {
 }
 
 .full-w {
-  width: 100% !important;
-  min-width: 0 !important;
-  max-width: 100% !important;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .form-row-3 {
@@ -2177,25 +2155,25 @@ const triggerManualTask = async () => {
 .cache-test-feedback {
   margin-top: 10px;
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: 8px;
   font-size: 12px;
   font-weight: 600;
 }
 .cache-test-feedback.ok {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.35);
-  color: #34d399;
+  background: var(--badge-ready-bg);
+  border: 1px solid var(--badge-ready-border);
+  color: var(--badge-ready-fg);
 }
 .cache-test-feedback.err {
-  background: rgba(239, 68, 68, 0.12);
-  border: 1px solid rgba(239, 68, 68, 0.35);
-  color: #f87171;
+  background: var(--badge-used-bg);
+  border: 1px solid var(--badge-used-border);
+  color: var(--badge-used-fg);
 }
 
 .cache-degraded-box {
-  background: rgba(245, 158, 11, 0.14);
-  border: 1px solid rgba(245, 158, 11, 0.45);
-  color: #fde68a;
+  background: var(--badge-warn-bg);
+  border: 1px solid var(--badge-warn-border);
+  color: var(--badge-warn-fg);
 }
 
 .cache-metrics-grid {
@@ -2230,28 +2208,17 @@ const triggerManualTask = async () => {
   }
 }
 
-/* MCP / AI Agent 管理样式 */
-.badge-mcp-on {
-  background: rgba(16, 185, 129, 0.22);
-  color: #34d399;
-  border-color: rgba(16, 185, 129, 0.4);
-}
-.badge-mcp-off {
-  background: rgba(100, 116, 139, 0.22);
-  color: #94a3b8;
-  border-color: rgba(148, 163, 184, 0.35);
-}
 .tag-danger {
-  background: rgba(239, 68, 68, 0.16);
-  color: #f87171;
-  border: 1px solid rgba(239, 68, 68, 0.38);
+  background: var(--badge-used-bg);
+  color: var(--badge-used-fg);
+  border: 1px solid var(--badge-used-border);
 }
 .mcp-danger-box {
   margin-top: 12px;
   padding: 10px 12px;
   border-radius: 8px;
-  background: rgba(239, 68, 68, 0.08);
-  border: 1px solid rgba(239, 68, 68, 0.3);
+  background: var(--badge-used-bg);
+  border: 1px solid var(--badge-used-border);
 }
 .mcp-token-box {
   display: flex;
@@ -2323,12 +2290,12 @@ const triggerManualTask = async () => {
 }
 .mcp-tool-state {
   font-size: 11px;
-  color: #94a3b8;
+  color: var(--text-muted);
   white-space: nowrap;
 }
 .mcp-tool-desc {
   font-size: 11.5px;
-  color: #94a3b8;
+  color: var(--text-muted);
   line-height: 1.45;
 }
 </style>

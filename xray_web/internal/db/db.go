@@ -1101,3 +1101,15 @@ func (s *Store) KVCleanupExpired(now float64) (int64, error) {
 	}
 	return res.RowsAffected()
 }
+
+func (s *Store) KVCountActive(now float64) int64 {
+	d := s.DB()
+	if d == nil {
+		return 0
+	}
+	var cnt int64
+	if err := d.QueryRow("SELECT COUNT(*) FROM kv_cache WHERE expire_at <= 0 OR expire_at >= ?", now).Scan(&cnt); err != nil {
+		return 0
+	}
+	return cnt
+}

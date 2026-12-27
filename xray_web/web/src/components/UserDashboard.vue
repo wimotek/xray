@@ -1,41 +1,40 @@
 <template>
   <div class="dashboard-grid">
-    <!-- 1. 流量监控与配额 (数字与进度条完全自动更新) -->
+    <!-- 1. 流量监控与配额 -->
     <div class="cyber-card">
       <div class="card-header">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <h3>📊 流量监控与配额</h3>
-          <span class="live-pulse" title="已开启自动实时同步"></span>
+          <h3>流量监控与配额</h3>
+          <span class="live-dot" title="已开启自动实时同步"></span>
         </div>
         <div style="display: flex; gap: 8px; align-items: center;">
-          <span class="auto-sync-text">实时同步中 (30s)</span>
+          <span class="auto-sync-text">自动同步 (30s)</span>
           <span class="tag-status" :class="userStatusMeta.cls">{{ userStatusMeta.label }}</span>
         </div>
       </div>
       <div class="traffic-meter">
         <div class="meter-info">
           <div>
-            <span class="data-val" :style="isOverQuota ? { color: '#ef4444' } : {}">{{ currentUser.used_mb }}</span>
+            <span class="data-val" :style="isOverQuota ? { color: 'var(--badge-used-fg)' } : {}">{{ currentUser.used_mb }}</span>
             <span class="data-unit">MB (已用)</span>
           </div>
           <div class="text-right">
-            <span class="data-val">{{ currentUser.limit_mb === 0 ? '♾️' : currentUser.limit_mb }}</span>
-            <span class="data-unit">{{ currentUser.limit_mb === 0 ? '不限流量' : 'MB (总额)' }}</span>
+            <span class="data-val">{{ currentUser.limit_mb === 0 ? '不限' : currentUser.limit_mb }}</span>
+            <span class="data-unit">{{ currentUser.limit_mb === 0 ? '流量' : 'MB (总额)' }}</span>
           </div>
         </div>
         <div class="progress-track">
-          <!-- 动效平滑进度条 -->
           <div class="progress-glow smooth-bar" :class="progressBarClass" :style="{ width: trafficPercent + '%' }"></div>
         </div>
         <div v-if="isOverQuota || isExpired" class="quota-alert-banner" :class="isOverQuota ? 'alert-danger' : 'alert-warn'">
-          {{ isOverQuota ? '⚠️ 您的流量配额已用尽，节点接入与订阅已自动暂停。请使用右侧卡密充值或联系管理员增加流量后自动恢复。' : '⚠️ 您的套餐已到期，节点接入与订阅已自动暂停。请使用右侧卡密续费后自动恢复。' }}
+          {{ isOverQuota ? '您的流量配额已用尽，节点接入与订阅已自动暂停。请使用右侧卡密充值或联系管理员增加流量后自动恢复。' : '您的套餐已到期，节点接入与订阅已自动暂停。请使用右侧卡密续费后自动恢复。' }}
         </div>
         <div class="expiry-notice">
           <span>套餐有效期：</span>
           <strong class="highlight-date">
-            {{ (currentUser.expire_date && currentUser.expire_date.startsWith('2099')) ? '♾️ 永久有效' : currentUser.expire_date }}
+            {{ (currentUser.expire_date && currentUser.expire_date.startsWith('2099')) ? '永久有效' : currentUser.expire_date }}
           </strong>
-          <span v-if="currentUser.is_monthly === 1" class="monthly-tag">🔄 每月 {{ currentUser.reset_day }} 号重置</span>
+          <span v-if="currentUser.is_monthly === 1" class="monthly-tag">每月 {{ currentUser.reset_day }} 号重置</span>
         </div>
       </div>
     </div>
@@ -43,7 +42,7 @@
     <!-- 2. 多卡密批量充值 -->
     <div class="cyber-card">
       <div class="card-header">
-        <h3>🎟️ 卡密充值续费 (支持多卡批量充值)</h3>
+        <h3>卡密充值续费</h3>
       </div>
       <p class="card-desc">支持单张或多张卡密（每行一张或空格分隔），一键自动批量累加核销：</p>
       <div class="redeem-box">
@@ -58,8 +57,8 @@
     <div class="cyber-card col-span-2">
       <div class="card-header">
         <div style="display: flex; align-items: center; gap: 8px;">
-          <h3>🎁 专属好友推荐邀请返利中心</h3>
-          <span class="tag-status" style="border-color: #38bdf8; color: #38bdf8; background: rgba(56, 189, 248, 0.1);">双向互利</span>
+          <h3>好友推荐邀请返利中心</h3>
+          <span class="tag-status tag-accent">双向互利</span>
         </div>
       </div>
       <p class="card-desc">
@@ -108,22 +107,22 @@
     <!-- 4. 节点列表与聚合订阅 -->
     <div class="cyber-card col-span-2">
       <div class="card-header header-nowrap-row">
-        <h3 class="header-title-text">🌐 全球加速节点列表与通用订阅 (共 {{ currentUser.nodes ? currentUser.nodes.length : 0 }} 个节点)</h3>
-        <div style="display: flex; gap: 8px; flex-shrink: 0; align-items: center;">
+        <h3 class="header-title-text">全球加速节点列表与通用订阅 (共 {{ currentUser.nodes ? currentUser.nodes.length : 0 }} 个节点)</h3>
+        <div style="display: flex; gap: 8px; flex-shrink: 0; align-items: center; flex-wrap: wrap;">
           <button class="btn-header-action btn-cyber-primary" @click="$emit('copy', currentUser.sub_url)">
-            🔗 复制订阅链接
+            复制订阅链接
           </button>
           <button class="btn-header-action btn-cyber-danger" @click="handleUserResetUuid">
-            🔄 重置凭据 (UUID)
+            重置凭据 (UUID)
           </button>
           <button class="btn-header-action btn-client-download-main" @click="showClientModal = true">
-            💻 客户端下载
+            客户端下载
           </button>
         </div>
       </div>
 
       <p class="card-desc">
-        订阅链接已自动聚合所有健康节点（支持 Xray / Sing-box 节点开启 Hysteria2 后的 VLESS-REALITY + Hysteria2 UDP 双协议自动下发）；您亦可在此单节点切换 SNI 或单独复制：
+        订阅链接已自动聚合所有健康节点（支持 VLESS-REALITY + Hysteria2 UDP 双协议自动下发）；您亦可在此单节点切换 SNI 或单独复制：
       </p>
 
       <div class="node-grid">
@@ -132,25 +131,25 @@
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
               <span class="node-title">{{ node.name }}</span>
               <span v-if="node.hy2_link" class="hy2-node-badge" title="此节点已开启双协议，同时提供 VLESS-REALITY (TCP) 与 Hysteria2 (UDP)">
-                ⚡ 双协议 · Hy2
+                双协议 · Hy2
               </span>
             </div>
-            <span class="badge badge-ready">🟢 在线加速</span>
+            <span class="badge badge-ready">在线加速</span>
           </div>
           <div class="node-detail">
             <div>地址: {{ node.ip }}:{{ node.port }}</div>
-            <div v-if="node.hy2_link" style="font-size: 11px; color: #22d3ee; margin-top: 3px;">
+            <div v-if="node.hy2_link" style="font-size: 11px; color: var(--accent); margin-top: 3px;">
               Hysteria2 UDP: 端口 {{ node.hy2_port || node.port }}<span v-if="node.hy2_mport"> · 跳跃 {{ node.hy2_mport }}</span> · SNI {{ node.hy2_sni || node.selected_sni || '默认' }}
             </div>
 
             <!-- 多 SNI 下拉选择器 -->
             <div v-if="node.server_names && node.server_names.length > 1" class="sni-select-wrap">
-              <label style="color: #94a3b8;">伪装SNI:</label>
+              <label style="color: var(--text-muted);">伪装SNI:</label>
               <select v-model="node.selected_sni" class="cyber-select" @change="onUserChangeNodeSni(node)">
                 <option v-for="s in node.server_names" :key="s" :value="s">{{ s }}</option>
               </select>
             </div>
-            <div v-else style="font-size: 11px; color: #64748b; margin-top: 4px;">
+            <div v-else style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">
               伪装SNI: {{ node.selected_sni || (node.server_names ? node.server_names[0] : '默认') }}
             </div>
           </div>
@@ -158,10 +157,10 @@
           <div class="node-card-footer">
             <div class="action-btn-right" style="flex-wrap: wrap; justify-content: flex-end;">
               <button class="btn-sm btn-action" @click="$emit('copy', node.link)">
-                {{ node.hy2_link ? '📋 VLESS' : '📋 复制' }}
+                {{ node.hy2_link ? '复制 VLESS' : '复制链接' }}
               </button>
               <button class="btn-sm btn-edit" @click="$emit('open-qr', { link: node.link, name: node.name })">
-                {{ node.hy2_link ? '📱 VLESS码' : '📱 扫码' }}
+                {{ node.hy2_link ? 'VLESS 码' : '二维码' }}
               </button>
               <button
                 v-if="node.hy2_link"
@@ -169,7 +168,7 @@
                 title="复制 Hysteria2 UDP 加速节点链接"
                 @click="$emit('copy', node.hy2_link)"
               >
-                🌀 Hy2
+                复制 Hy2
               </button>
               <button
                 v-if="node.hy2_link"
@@ -177,7 +176,7 @@
                 title="显示 Hysteria2 二维码"
                 @click="$emit('open-qr', { link: node.hy2_link, name: `${node.name} [Hy2-UDP]` })"
               >
-                📱 Hy2码
+                Hy2 码
               </button>
             </div>
           </div>
@@ -189,10 +188,10 @@
       </div>
     </div>
 
-    <!-- 4. 用户安全中心与偏好设置 -->
+    <!-- 5. 用户安全中心与偏好设置 -->
     <div class="cyber-card col-span-2">
       <div class="card-header">
-        <h3>🔔 账号安全中心与通知偏好</h3>
+        <h3>账号安全中心与通知偏好</h3>
       </div>
       <div class="settings-2col-layout">
         <!-- 左列：通知通道设置 + 更换绑定邮箱 -->
@@ -202,16 +201,16 @@
             <div class="form-item" style="margin-top: 10px;">
               <div class="radio-group">
                 <label class="radio-label">
-                  <input type="radio" value="email" v-model="notifyForm.notify_type" /> 📧 电子邮箱接收 ({{ currentUser.email || '未绑定' }})
+                  <input type="radio" value="email" v-model="notifyForm.notify_type" /> 电子邮箱接收 ({{ currentUser.email || '未绑定' }})
                 </label>
                 <label class="radio-label">
-                  <input type="radio" value="serverchan" v-model="notifyForm.notify_type" /> 📲 Server酱 (微信服务号直推)
+                  <input type="radio" value="serverchan" v-model="notifyForm.notify_type" /> Server酱 (微信服务号直推)
                 </label>
               </div>
             </div>
 
             <div class="form-item" v-if="notifyForm.notify_type === 'serverchan'">
-              <label>Server酱 SendKey：</label>
+              <label>Server酱 SendKey</label>
               <input v-model="notifyForm.serverchan_key" type="text" class="cyber-input font-mono" placeholder="SCTxxxxxxxxxx" />
             </div>
 
@@ -223,7 +222,7 @@
 
           <div class="panel-card">
             <h4>2. 更换绑定电子邮箱 (新邮箱验证)</h4>
-            <div style="font-size: 12px; color: #94a3b8; margin: 8px 0 12px 0;">
+            <div style="font-size: 12px; color: var(--text-muted); margin: 8px 0 12px 0;">
               当前绑定邮箱：<b class="text-cyan">{{ currentUser.email || '尚未绑定' }}</b>
             </div>
 
@@ -688,26 +687,16 @@ const submitChangePassword = async () => {
 </script>
 
 <style scoped>
-/* 丝滑平滑过渡动画：进度条变动时像水流一样慢慢涨起 */
 .smooth-bar {
-  transition: width 0.8s cubic-bezier(0.4, 0, 0.2, 1) !important;
+  transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* 呼吸心跳指示灯 */
-.live-pulse {
+.live-dot {
   display: inline-block;
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #10b981;
-  box-shadow: 0 0 8px #10b981;
-  animation: pulse-ring 2s infinite ease-in-out;
-}
-
-@keyframes pulse-ring {
-  0% { transform: scale(0.95); opacity: 0.8; }
-  50% { transform: scale(1.3); opacity: 1; box-shadow: 0 0 12px #10b981; }
-  100% { transform: scale(0.95); opacity: 0.8; }
+  background: var(--badge-ready-fg);
 }
 
 .auto-sync-text {
@@ -716,12 +705,21 @@ const submitChangePassword = async () => {
   font-family: var(--font-mono);
 }
 
+.tag-accent {
+  background: var(--accent-soft);
+  color: var(--accent);
+  border-color: var(--accent-border);
+}
+
 .btn-client-download-main {
-  background: linear-gradient(135deg, #10b981, #059669);
-  color: white;
-  border: none;
-  font-weight: 700;
+  background: #059669;
+  color: #ffffff;
+  border: 1px solid #059669;
+  font-weight: 600;
   cursor: pointer;
+}
+.btn-client-download-main:hover {
+  background: #047857;
 }
 
 .node-card-footer {
@@ -747,7 +745,7 @@ const submitChangePassword = async () => {
   align-items: flex-start;
 }
 .client-os-icon {
-  font-size: 26px;
+  font-size: 24px;
   line-height: 1;
 }
 .client-item-desc {
@@ -778,35 +776,34 @@ const submitChangePassword = async () => {
 }
 
 .btn-hy2-qr {
-  background: rgba(6, 182, 212, 0.16);
-  color: #22d3ee;
-  border: 1px solid rgba(6, 182, 212, 0.45);
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent-border);
 }
 
 .btn-hy2-qr:hover {
-  background: rgba(6, 182, 212, 0.3);
+  background: var(--accent);
+  color: #ffffff;
 }
 
 .tag-status.status-danger {
-  background: rgba(239, 68, 68, 0.2);
-  color: #f87171;
-  border-color: rgba(239, 68, 68, 0.5);
+  background: var(--badge-used-bg);
+  color: var(--badge-used-fg);
+  border-color: var(--badge-used-border);
 }
 
 .tag-status.status-warn {
-  background: rgba(234, 179, 8, 0.2);
-  color: #facc15;
-  border-color: rgba(234, 179, 8, 0.5);
+  background: var(--badge-warn-bg);
+  color: var(--badge-warn-fg);
+  border-color: var(--badge-warn-border);
 }
 
 .progress-glow.bar-warn {
-  background: linear-gradient(90deg, #f59e0b, #fbbf24);
-  box-shadow: 0 0 10px rgba(245, 158, 11, 0.5);
+  background: #f59e0b;
 }
 
 .progress-glow.bar-danger {
-  background: linear-gradient(90deg, #dc2626, #ef4444);
-  box-shadow: 0 0 10px rgba(239, 68, 68, 0.55);
+  background: #ef4444;
 }
 
 .quota-alert-banner {
@@ -819,27 +816,14 @@ const submitChangePassword = async () => {
 }
 
 .quota-alert-banner.alert-danger {
-  background: rgba(239, 68, 68, 0.14);
-  border: 1px solid rgba(239, 68, 68, 0.45);
-  color: #fca5a5;
+  background: var(--badge-used-bg);
+  border: 1px solid var(--badge-used-border);
+  color: var(--badge-used-fg);
 }
 
 .quota-alert-banner.alert-warn {
-  background: rgba(234, 179, 8, 0.14);
-  border: 1px solid rgba(234, 179, 8, 0.45);
-  color: #fde047;
-}
-
-:global(html[data-theme="light"]) .client-pack-item {
-  background: #f8fafc;
-  border-color: #cbd5e1;
-}
-
-:global(html[data-theme="light"]) .quota-alert-banner.alert-danger {
-  color: #b91c1c;
-}
-
-:global(html[data-theme="light"]) .quota-alert-banner.alert-warn {
-  color: #a16207;
+  background: var(--badge-warn-bg);
+  border: 1px solid var(--badge-warn-border);
+  color: var(--badge-warn-fg);
 }
 </style>

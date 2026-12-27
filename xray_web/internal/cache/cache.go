@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"net/url"
 	"strconv"
@@ -25,6 +26,7 @@ type SQLStore interface {
 	KVPop(key string, now float64) (string, bool)
 	KVIncrWithTTL(key string, ttl int, now float64) (int64, error)
 	KVCleanupExpired(now float64) (int64, error)
+	KVCountActive(now float64) int64
 }
 
 type memEntry struct {
@@ -480,6 +482,17 @@ func (e *Engine) Status() map[string]any {
 	}
 }
 
+func parseRedisInfoField(info, key string) string {
+	prefix := key + ":"
+	for _, line := range strings.Split(info, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(line, prefix))
+		}
+	}
+	return ""
+}
+
 func (e *Engine) DetailedStatus() map[string]any {
 	e.mu.Lock()
 	e.syncConfigLocked()
@@ -498,34 +511,75 @@ func (e *Engine) DetailedStatus() map[string]any {
 	rHits := e.redisHits
 	sHits := e.sqlHits
 	timeout := e.timeout
+	store := e.store
 	e.mu.Unlock()
 
 	backend := "sql_cache"
 	redisOK := false
 	latencyMs := 0.0
+	var pingMs any = nil
+	redisVersion := ""
+	usedMemHuman := ""
+	var connectedClients any = nil
+	var dbSize any = nil
+
 	if rurl != "" && !inCooldown {
 		t0 := time.Now()
 		if _, _, err := e.pooledRedisDo(rurl, timeout, "PING"); err == nil {
 			redisOK = true
 			backend = "redis"
-			latencyMs = float64(time.Since(t0).Microseconds()) / 1000.0
+			latencyMs = math.Round((float64(time.Since(t0).Microseconds())/1000.0)*100) / 100
+			pingMs = latencyMs
+
+			if infoSrv, ok, err := e.pooledRedisDo(rurl, timeout, "INFO", "server"); err == nil && ok {
+				redisVersion = parseRedisInfoField(infoSrv, "redis_version")
+			}
+			if infoMem, ok, err := e.pooledRedisDo(rurl, timeout, "INFO", "memory"); err == nil && ok {
+				usedMemHuman = parseRedisInfoField(infoMem, "used_memory_human")
+			}
+			if infoCli, ok, err := e.pooledRedisDo(rurl, timeout, "INFO", "clients"); err == nil && ok {
+				if v := parseRedisInfoField(infoCli, "connected_clients"); v != "" {
+					if n, err2 := strconv.Atoi(v); err2 == nil {
+						connectedClients = n
+					}
+				}
+			}
+			if ds, ok, err := e.pooledRedisDo(rurl, timeout, "DBSIZE"); err == nil && ok {
+				if n, err2 := strconv.ParseInt(strings.TrimSpace(ds), 10, 64); err2 == nil {
+					dbSize = n
+				}
+			}
 		} else {
 			lastErr = err.Error()
 		}
 	}
+
+	var sqlEntries int64
+	if store != nil {
+		sqlEntries = store.KVCountActive(float64(time.Now().UnixNano()) / 1e9)
+	}
+
 	return map[string]any{
-		"backend":             backend,
-		"redis_configured":    rurl != "",
-		"redis_url_masked":    config.MaskRedisURL(rurl),
-		"redis_connected":     redisOK,
-		"redis_latency_ms":    latencyMs,
-		"degraded":            rurl != "" && !redisOK,
-		"cooldown_remaining":  cdRemain,
-		"key_prefix":          prefix,
-		"last_error":          lastErr,
-		"fallback_count":      fbCount,
-		"redis_hits":          rHits,
-		"sql_hits":            sHits,
+		"backend":            backend,
+		"configured":         rurl != "",
+		"redis_configured":   rurl != "",
+		"redis_url_masked":   config.MaskRedisURL(rurl),
+		"redis_healthy":      redisOK,
+		"redis_connected":    redisOK,
+		"ping_ms":            pingMs,
+		"redis_latency_ms":   latencyMs,
+		"redis_version":      redisVersion,
+		"used_memory_human":  usedMemHuman,
+		"connected_clients":  connectedClients,
+		"dbsize":             dbSize,
+		"sql_cache_entries":  sqlEntries,
+		"degraded":           rurl != "" && !redisOK,
+		"cooldown_remaining": cdRemain,
+		"key_prefix":         prefix,
+		"last_error":         lastErr,
+		"fallback_count":     fbCount,
+		"redis_hits":         rHits,
+		"sql_hits":           sHits,
 	}
 }
 

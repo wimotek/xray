@@ -564,11 +564,18 @@ func (c *Config) CacheConfigSummary() map[string]any {
 	if mode != "redis" {
 		mode = "sql_cache"
 	}
+	maskedURL := MaskRedisURL(c.RedisURL)
+	if maskedURL == "" && c.RedisHost != "" {
+		maskedURL = MaskRedisURL(BuildRedisURL(c.RedisHost, c.RedisPort, c.RedisPassword, c.RedisDB))
+	}
 	return map[string]any{
 		"cache_mode":             mode,
 		"source":                 c.CacheConfigSource,
-		"redis_url_masked":       MaskRedisURL(c.RedisURL),
+		"config_source":          c.CacheConfigSource,
+		"hub_config_path":        c.HubConfigPath,
+		"redis_url_masked":       maskedURL,
 		"has_redis_url":          c.RedisURL != "",
+		"using_custom_url":       c.RedisURL != "",
 		"redis_host":             c.RedisHost,
 		"redis_port":             c.RedisPort,
 		"redis_db":               c.RedisDB,

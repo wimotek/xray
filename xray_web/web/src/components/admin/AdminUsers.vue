@@ -1,13 +1,36 @@
 <template>
   <div class="cyber-card tab-content-card">
+    <div class="kpi-strip">
+      <div class="kpi-card">
+        <div class="kpi-label">用户总数</div>
+        <div class="kpi-value">{{ adminUsers.length }}</div>
+        <div class="kpi-sub">已注册接入控制中心账号</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">正常活跃</div>
+        <div class="kpi-value is-ok">{{ activeUserCount }}</div>
+        <div class="kpi-sub">配额与有效期均正常</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">流量超额</div>
+        <div class="kpi-value" :class="overQuotaCount > 0 ? 'is-warn' : ''">{{ overQuotaCount }}</div>
+        <div class="kpi-sub">已暂停节点订阅待增配</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">到期 / 封禁</div>
+        <div class="kpi-value" :class="expiredCount + bannedCount > 0 ? 'is-danger' : ''">{{ expiredCount + bannedCount }}</div>
+        <div class="kpi-sub">到期 {{ expiredCount }} · 封禁 {{ bannedCount }}</div>
+      </div>
+    </div>
+
     <div class="card-header">
       <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-        <h3>👥 接入用户治理列表</h3>
-        <span class="badge badge-ready">{{ adminDataLoading && !adminDataLoaded && adminUsers.length === 0 ? '⏳ 加载中...' : `${filteredUsers.length} / ${adminUsers.length} 位用户` }}</span>
-        <span v-if="overQuotaCount > 0" class="badge badge-warn">🟠 超额 {{ overQuotaCount }}</span>
-        <span v-if="expiredCount > 0" class="badge badge-expired">🟡 到期 {{ expiredCount }}</span>
+        <h3>接入用户治理列表</h3>
+        <span class="badge badge-ready">{{ adminDataLoading && !adminDataLoaded && adminUsers.length === 0 ? '加载中...' : `${filteredUsers.length} / ${adminUsers.length} 位用户` }}</span>
+        <span v-if="overQuotaCount > 0" class="badge badge-warn">超额 {{ overQuotaCount }}</span>
+        <span v-if="expiredCount > 0" class="badge badge-expired">到期 {{ expiredCount }}</span>
       </div>
-      <button class="btn-cyber-refresh" @click="$emit('reload-all')">🔄 刷新数据</button>
+      <button class="btn-cyber-refresh" @click="$emit('reload-all')">刷新数据</button>
     </div>
 
     <!-- 搜索与状态筛选栏 -->
@@ -16,7 +39,7 @@
         v-model="searchQuery"
         type="text"
         class="cyber-input filter-search-input"
-        placeholder="🔍 搜索用户名、邮箱或用户组..."
+        placeholder="搜索用户名、邮箱或用户组..."
       />
       <div class="filter-tabs">
         <button
@@ -48,19 +71,19 @@
         </thead>
         <tbody>
           <tr v-if="adminDataLoading && !adminDataLoaded && adminUsers.length === 0">
-            <td colspan="8" style="text-align: center; color: #38bdf8; padding: 28px;">
-              ⏳ 正在加载用户列表，请稍候...
+            <td colspan="8" style="text-align: center; color: var(--accent); padding: 28px;">
+              正在加载用户列表，请稍候...
             </td>
           </tr>
           <tr v-else-if="adminDataLoaded && filteredUsers.length === 0">
-            <td colspan="8" style="text-align: center; color: #64748b; padding: 28px;">
+            <td colspan="8" style="text-align: center; color: var(--text-muted); padding: 28px;">
               {{ adminUsers.length === 0 ? '暂无接入用户记录。' : '没有符合当前筛选条件的用户。' }}
             </td>
           </tr>
           <tr v-for="u in filteredUsers" :key="u.username">
             <td>
               <b>{{ u.username }}</b>
-              <div style="font-size: 11px; color: #64748b;">{{ u.email }}</div>
+              <div style="font-size: 11px; color: var(--text-muted);">{{ u.email }}</div>
             </td>
             <td>
               <span class="badge" :class="statusMeta(u).cls">
@@ -71,14 +94,14 @@
             <!-- 所属用户组徽章显示 -->
             <td>
               <span class="badge" :class="u.user_group === 'vip' ? 'badge-vip' : 'badge-group'">
-                🏷️ {{ u.user_group || 'default' }}
+                {{ u.user_group || 'default' }}
               </span>
             </td>
 
             <td>
               <div style="white-space: nowrap;">
                 <span :class="{ 'text-danger-bold': isUserOverQuota(u) }">{{ u.used_mb }}</span>
-                / {{ u.traffic_limit_mb === 0 ? '♾️ 不限' : u.traffic_limit_mb + ' MB' }}
+                / {{ u.traffic_limit_mb === 0 ? '不限' : u.traffic_limit_mb + ' MB' }}
               </div>
               <div class="table-progress">
                 <div
@@ -89,18 +112,18 @@
               </div>
             </td>
             <td style="white-space: nowrap;" :class="{ 'text-expired-bold': isUserExpired(u) }">
-              {{ (u.expire_date && u.expire_date.startsWith('2099')) ? '♾️ 永久有效' : u.expire_date }}
+              {{ (u.expire_date && u.expire_date.startsWith('2099')) ? '永久有效' : u.expire_date }}
             </td>
 
             <td>
               <span v-if="u.is_monthly === 1" class="badge badge-monthly">
-                🔄 每月{{ u.reset_day }}号重置
+                每月{{ u.reset_day }}号重置
               </span>
               <span v-else-if="u.traffic_limit_mb === 0 && u.expire_date && u.expire_date.startsWith('2099')" class="badge badge-ready" style="font-weight: 700;">
-                👑 永久无限
+                永久无限
               </span>
               <span v-else-if="u.traffic_limit_mb === 0" class="badge badge-ready">
-                ♾️ 不限流量
+                不限流量
               </span>
               <span v-else class="text-muted" style="font-size: 11px;">
                 普通固定
@@ -108,17 +131,17 @@
             </td>
 
             <td style="white-space: nowrap;">
-              <button class="btn-sm btn-action" @click="openUserCredModal(u)">📱 凭证/二维码</button>
+              <button class="btn-sm btn-action" @click="openUserCredModal(u)">凭证/二维码</button>
             </td>
             <td>
               <div class="action-btn-row">
-                <button class="btn-sm btn-unban" @click="openAddTrafficModal(u)">➕ 加流量</button>
-                <button class="btn-sm btn-reset" @click="openResetPwdModal(u.username)">🔑 密码</button>
-                <button class="btn-sm btn-cyber-danger" @click="handleAdminResetUserUuid(u.username)">🔄 UUID</button>
-                <button class="btn-sm btn-edit" @click="openEditModal(u)">✏️ 配额/组</button>
-                <button v-if="u.status === 1" class="btn-sm btn-demote" :disabled="u.username === currentUser.username" @click="handleStatusToggle(u.username, 0)">🛑 封禁</button>
-                <button v-else class="btn-sm btn-unban" @click="handleStatusToggle(u.username, 1)">🟢 解封</button>
-                <button class="btn-sm btn-del" :disabled="u.username === currentUser.username" @click="handleDeleteUser(u.username)">🗑️</button>
+                <button class="btn-sm btn-unban" @click="openAddTrafficModal(u)">加流量</button>
+                <button class="btn-sm btn-reset" @click="openResetPwdModal(u.username)">密码</button>
+                <button class="btn-sm btn-cyber-danger" @click="handleAdminResetUserUuid(u.username)">UUID</button>
+                <button class="btn-sm btn-edit" @click="openEditModal(u)">配额/组</button>
+                <button v-if="u.status === 1" class="btn-sm btn-demote" :disabled="u.username === currentUser.username" @click="handleStatusToggle(u.username, 0)">封禁</button>
+                <button v-else class="btn-sm btn-unban" @click="handleStatusToggle(u.username, 1)">解封</button>
+                <button class="btn-sm btn-del" :disabled="u.username === currentUser.username" @click="handleDeleteUser(u.username)">删除</button>
               </div>
             </td>
           </tr>
@@ -156,8 +179,8 @@
                   <button v-if="nl.hy2_link" class="btn-sm btn-hy2-qr" @click="$emit('open-qr', { link: nl.hy2_link, name: nl.name + ' [Hy2-UDP]' })">Hy2码</button>
                 </div>
               </div>
-              <div class="font-mono" style="font-size: 12px; color: #64748b; word-break: break-all;">{{ nl.link }}</div>
-              <div v-if="nl.hy2_link" class="font-mono" style="font-size: 11px; color: #06b6d4; word-break: break-all; margin-top: 6px; padding-top: 6px; border-top: 1px dashed rgba(56,189,248,0.2);">
+              <div class="font-mono" style="font-size: 12px; color: var(--text-muted); word-break: break-all;">{{ nl.link }}</div>
+              <div v-if="nl.hy2_link" class="font-mono" style="font-size: 11px; color: var(--accent); word-break: break-all; margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border-subtle);">
                 {{ nl.hy2_link }}
               </div>
             </div>
@@ -222,7 +245,10 @@
         </div>
 
         <div class="form-item">
-          <label class="radio-label"><input type="checkbox" v-model="editForm.is_monthly" /> 开启每月固定重置流量套餐</label>
+          <div class="toggle-inline-wrap">
+            <ToggleSwitch v-model="editForm.is_monthly" label="开启每月固定重置流量套餐" />
+            <span style="font-size: 13px; color: var(--text-primary);">开启每月固定重置流量套餐</span>
+          </div>
         </div>
         <div class="form-item" v-if="editForm.is_monthly">
           <label>每月重置日期 (1~28 号)</label>
@@ -299,10 +325,10 @@
         </div>
 
         <div class="form-item" style="margin-top: 10px;">
-          <label class="radio-label">
-            <input type="checkbox" v-model="trafficForm.reset_used" />
-            同时清零已用流量（归零后若未到期将立即恢复节点接入）
-          </label>
+          <div class="toggle-inline-wrap">
+            <ToggleSwitch v-model="trafficForm.reset_used" label="同时清零已用流量" />
+            <span style="font-size: 12px; color: var(--text-secondary);">同时清零已用流量（归零后若未到期将立即恢复节点接入）</span>
+          </div>
         </div>
 
         <div class="btn-group" style="justify-content: flex-end; margin-top: 20px;">
@@ -320,6 +346,7 @@
 import { ref, reactive, computed } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import ToggleSwitch from '../common/ToggleSwitch.vue'
 
 const props = defineProps({
   adminUsers: { type: Array, default: () => [] },
@@ -397,13 +424,15 @@ const getEffectiveStatus = (u) => {
 
 const statusMeta = (u) => {
   const st = getEffectiveStatus(u)
-  if (st === 'banned') return { text: '🔴 封禁', cls: 'badge-used' }
-  if (st === 'unverified') return { text: '⚪ 待激活', cls: 'badge-muted' }
-  if (st === 'over_quota') return { text: '🟠 流量超额', cls: 'badge-warn' }
-  if (st === 'expired') return { text: '🟡 已到期', cls: 'badge-expired' }
-  return { text: '🟢 活跃', cls: 'badge-ready' }
+  if (st === 'banned') return { text: '已封禁', cls: 'badge-used' }
+  if (st === 'unverified') return { text: '待激活', cls: 'badge-muted' }
+  if (st === 'over_quota') return { text: '流量超额', cls: 'badge-warn' }
+  if (st === 'expired') return { text: '已到期', cls: 'badge-expired' }
+  return { text: '正常活跃', cls: 'badge-ready' }
 }
 
+const activeUserCount = computed(() => props.adminUsers.filter((u) => getEffectiveStatus(u) === 'active').length)
+const bannedCount = computed(() => props.adminUsers.filter((u) => getEffectiveStatus(u) === 'banned').length)
 const overQuotaCount = computed(() => props.adminUsers.filter((u) => getEffectiveStatus(u) === 'over_quota').length)
 const expiredCount = computed(() => props.adminUsers.filter((u) => getEffectiveStatus(u) === 'expired').length)
 
@@ -781,14 +810,25 @@ const handleDeleteUser = async (targetUser) => {
 }
 
 .btn-hy2-copy {
-  background: linear-gradient(135deg, #0891b2, #0e7490);
-  color: #ecfeff;
+  background: var(--badge-purple-bg);
+  color: var(--badge-purple-fg);
+  border: 1px solid var(--badge-purple-border);
 }
 
 .btn-hy2-qr {
   background: var(--accent-soft);
   color: var(--accent);
   border: 1px solid var(--accent-border);
+}
+
+.kpi-value.is-ok {
+  color: var(--badge-ready-fg);
+}
+.kpi-value.is-warn {
+  color: var(--badge-warn-fg);
+}
+.kpi-value.is-danger {
+  color: var(--badge-used-fg);
 }
 
 .traffic-summary-box {

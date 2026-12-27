@@ -3,7 +3,7 @@
     <div class="cyber-card setup-card">
       <div class="setup-header">
         <div class="setup-badge">FIRST-RUN BOOTSTRAP WIZARD</div>
-        <h2>⚡ Xray Hub 首次运行安装向导</h2>
+        <h2>XrayPulse 首次运行安装向导</h2>
         <p class="card-desc">
           欢迎使用分布式节点管理中枢。请完成存储引擎、缓存策略、对外入口与管理员凭据初始化配置（配置将持久化至
           <code>/data/hub_config.json</code> 并自动锁定向导接口）。
@@ -30,9 +30,8 @@
         <div class="panel-card">
           <div class="panel-card-header">
             <div class="panel-title-wrap">
-              <span class="panel-icon">🗄️</span>
               <div>
-                <strong class="panel-title">1. 选择数据库后端 (SQLAlchemy 2.0 统一驱动)</strong>
+                <strong class="panel-title">1. 选择数据库后端</strong>
                 <div class="panel-sub">单机轻量推荐使用 SQLite (WAL)；高并发或外置托管数据库推荐使用 MySQL</div>
               </div>
             </div>
@@ -41,12 +40,12 @@
           <div class="engine-grid">
             <label class="engine-card" :class="{ selected: form.db_type === 'sqlite' }">
               <input type="radio" value="sqlite" v-model="form.db_type" />
-              <div class="engine-title">📦 SQLite 3 (WAL 零配置)</div>
+              <div class="engine-title">SQLite 3 (WAL 零配置)</div>
               <div class="engine-desc">数据存储于持久化卷单文件，零外部依赖，支持联机热备份 (.db)。</div>
             </label>
             <label class="engine-card" :class="{ selected: form.db_type === 'mysql' }">
               <input type="radio" value="mysql" v-model="form.db_type" />
-              <div class="engine-title">🐬 MySQL / MariaDB (InnoDB)</div>
+              <div class="engine-title">MySQL / MariaDB (InnoDB)</div>
               <div class="engine-desc">适合高并发多节点集群与外置云数据库，支持 utf8mb4 与事务级快照 (.json)。</div>
             </label>
           </div>
@@ -85,10 +84,10 @@
 
           <div class="test-bar">
             <button type="button" class="btn-cyber-action" :disabled="testingDb" @click="testDbConnection">
-              {{ testingDb ? '正在探测数据库...' : '🔌 测试数据库连接' }}
+              {{ testingDb ? '正在探测数据库...' : '测试数据库连接' }}
             </button>
             <span v-if="dbTestResult.text" class="test-status" :class="dbTestResult.ok ? 'ok' : 'err'">
-              {{ dbTestResult.ok ? '🟢' : '🔴' }} {{ dbTestResult.text }}
+              {{ dbTestResult.text }}
             </span>
           </div>
         </div>
@@ -96,18 +95,17 @@
         <div class="panel-card" style="margin-top: 16px;">
           <div class="panel-card-header">
             <div class="panel-title-wrap">
-              <span class="panel-icon">⚡</span>
               <div>
                 <strong class="panel-title">2. 可选 Redis 缓存加速（含 SQL Cache 自动回退）</strong>
                 <div class="panel-sub">关闭 Redis 或 Redis 异常时，系统自动无感回退至数据库 kv_cache 共享表</div>
               </div>
             </div>
-            <label class="radio-label" style="margin: 0;">
-              <input type="checkbox" v-model="form.redis_enabled" />
-              <span :style="{ color: form.redis_enabled ? '#38bdf8' : '#94a3b8' }">
+            <div class="toggle-inline-wrap">
+              <span style="font-size: 12px; font-weight: 600;" :style="{ color: form.redis_enabled ? 'var(--accent)' : 'var(--text-muted)' }">
                 {{ form.redis_enabled ? '已开启 Redis 加速' : '仅使用 SQL Cache' }}
               </span>
-            </label>
+              <ToggleSwitch v-model="form.redis_enabled" label="切换 Redis 缓存加速" />
+            </div>
           </div>
 
           <div v-if="form.redis_enabled">
@@ -249,14 +247,14 @@
           </div>
 
           <div class="switch-row">
-            <label class="radio-label">
-              <input type="checkbox" v-model="form.tofu_enabled" />
-              <span>🛡️ 开启 TOFU 首次信任（允许未知新节点通过 Cluster Token 注册）</span>
-            </label>
-            <label class="radio-label">
-              <input type="checkbox" v-model="form.node_auto_approve" />
-              <span>⚡ 免审自动准入（新节点握手通过后直接上线，关闭则进入待审批隔离区）</span>
-            </label>
+            <div class="toggle-inline-wrap">
+              <ToggleSwitch v-model="form.tofu_enabled" label="开启 TOFU 首次信任" />
+              <span style="font-size: 13px; color: var(--text-primary);">开启 TOFU 首次信任（允许未知新节点通过 Cluster Token 注册）</span>
+            </div>
+            <div class="toggle-inline-wrap">
+              <ToggleSwitch v-model="form.node_auto_approve" label="免审自动准入" />
+              <span style="font-size: 13px; color: var(--text-primary);">免审自动准入（新节点握手通过后直接上线，关闭则进入待审批隔离区）</span>
+            </div>
           </div>
 
           <div class="form-item" style="margin-top: 12px;">
@@ -295,6 +293,7 @@
 import { onMounted, reactive, ref } from 'vue'
 import axios from 'axios'
 import { ElMessage } from 'element-plus'
+import ToggleSwitch from './common/ToggleSwitch.vue'
 
 const emit = defineEmits(['completed'])
 
@@ -573,7 +572,7 @@ const submitSetup = async () => {
 }
 
 .step-pill.active .step-num {
-  background: #0284c7;
+  background: var(--accent);
   color: #ffffff;
 }
 

@@ -195,13 +195,16 @@ func (s *Server) handleAdminCacheSave(w http.ResponseWriter, r *http.Request) {
 		if savedURL == "" && boolField(data, "use_saved_url", false) {
 			savedURL = config.NormalizeRedisURL(cfg.RedisURL)
 		}
-		_ = cfg.SaveHubConfig(map[string]any{
+		if err := cfg.SaveHubConfig(map[string]any{
 			"cache_mode": "redis", "redis_url": savedURL,
 			"redis_host": func() string { if savedURL != "" { return "" }; return host }(),
 			"redis_port": port, "redis_password": func() string { if savedURL != "" { return "" }; return pwd }(),
 			"redis_db": dbIdx, "redis_key_prefix": prefix,
 			"redis_timeout": timeout, "redis_cooldown_seconds": cooldown,
-		})
+		}); err != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": "持久化保存 hub_config.json 失败：" + err.Error()})
+			return
+		}
 		cache.Get().ResetClient()
 		cache.Get().DeletePrefix("setting:")
 		db.Get().InvalidateNodesCache()
@@ -228,7 +231,10 @@ func (s *Server) handleAdminCacheSave(w http.ResponseWriter, r *http.Request) {
 	} else if strField(data, "redis_password") != "" {
 		patch["redis_password"] = strField(data, "redis_password")
 	}
-	_ = cfg.SaveHubConfig(patch)
+	if err := cfg.SaveHubConfig(patch); err != nil {
+		writeJSON(w, http.StatusOK, map[string]any{"code": 500, "msg": "持久化保存 hub_config.json 失败：" + err.Error()})
+		return
+	}
 	cache.Get().ResetClient()
 	cache.Get().DeletePrefix("setting:")
 	db.Get().InvalidateNodesCache()
